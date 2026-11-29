@@ -48,6 +48,10 @@ msgspec = [
 ]
 
 [dependency-groups]
+examples = [
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+]
 lint = [
     "ruff>=0.17.6",
     "basedpyright>=1.40.2",
@@ -66,6 +70,9 @@ test = [
     "testcontainers>=4.15.0",
     "pydantic>=2.14.4",
     "msgspec>=0.22.0",
+    "httpx>=0.29.0",
+    # The tests of the web application example run it.
+    { include-group = "examples" },
 ]
 
 [tool.uv]

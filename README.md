@@ -101,7 +101,8 @@ async with fidem:
 - [мидлвари сообщений](examples/05_message_middlewares.py);
 - [atomic-команды](examples/06_atomic_commands.py);
 - [запросы](examples/07_queries.py);
-- [события](examples/events): общая бизнес-логика в [`common.py`](examples/events/common.py), которую варианты находят автодискавери, и два варианта outbox — [в памяти](examples/events/in_memory.py) и [в PostgreSQL](examples/events/in_postgres.py). Запуск — `uv run python -m examples.events.in_memory`.
+- [события](examples/events): общая бизнес-логика в [`common.py`](examples/events/common.py), которую варианты находят автодискавери, и два варианта outbox — [в памяти](examples/events/in_memory.py) и [в PostgreSQL](examples/events/in_postgres.py). Запуск — `uv run python -m examples.events.in_memory`;
+- [веб-приложение на FastAPI](examples/webapp): кошельки со входом по паролю, atomic-переводом, запросами и событиями через outbox в PostgreSQL. Веб-процесс пишет события, воркер их доставляет. Запуск описан в [`__init__.py`](examples/webapp/__init__.py), зависимости — в группе `examples`.
 
 ## Пользовательский API
 
