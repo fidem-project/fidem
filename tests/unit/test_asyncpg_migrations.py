@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fidem.asyncpg.migrations import MigrationSection, load_section
+from fidem.ext.asyncpg.migrations import MigrationSection, load_section
 
 
 def test_load_section_reads_sql_files_in_order_of_names(tmp_path: Path) -> None:

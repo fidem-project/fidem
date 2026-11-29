@@ -35,7 +35,7 @@ from examples.webapp.effects import (
 )
 from examples.webapp.settings import Settings
 from fidem import EffectContext, dependency, effect_handler
-from fidem.asyncpg import MigrationSection
+from fidem.ext.asyncpg import MigrationSection
 
 __all__ = [
     "WEBAPP_SECTION",

@@ -13,7 +13,7 @@ from fidem.core.operation_engine.definitions import EventDef, StagedCommandDef, 
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.core.outbox import OutboxDispatcherOptions, RetryPolicy, WriteOutboxEffect
-from fidem.memory import MemoryOutbox, MemoryOutboxRow, OutboxStatus
+from fidem.ext.memory import MemoryOutbox, MemoryOutboxRow, OutboxStatus
 from tests.messages import TestCommand
 
 

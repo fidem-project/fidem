@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 from asyncpg import Connection, DivisionByZeroError, Pool, ReadOnlySQLTransactionError
 
-from fidem.asyncpg import AsyncpgConnectionDef, AsyncpgTransactionOptions, TransactionRolledBackError
 from fidem.core.di.effects import EffectDependencyDef
 from fidem.core.effects import DatabaseReadEffect, DatabaseWriteEffect, Effect, Effectful
 from fidem.core.environment import EffectDef, EnvironmentImpl
@@ -20,6 +19,7 @@ from fidem.core.transactions import (
     WriteTransaction,
     WriteTransactionEffectful,
 )
+from fidem.ext.asyncpg import AsyncpgConnectionDef, AsyncpgTransactionOptions, TransactionRolledBackError
 from tests.messages import TestCommand, TestQuery
 
 pytestmark = [

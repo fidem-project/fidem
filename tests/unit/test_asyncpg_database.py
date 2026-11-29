@@ -4,7 +4,7 @@ from unittest.mock import Mock
 from asyncpg import Pool
 
 from fidem import dependency
-from fidem.asyncpg import AsyncpgConnectionDef, AsyncpgDatabase
+from fidem.ext.asyncpg import AsyncpgConnectionDef, AsyncpgDatabase
 
 
 @dependency

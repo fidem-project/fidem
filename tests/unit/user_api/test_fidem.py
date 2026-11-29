@@ -47,7 +47,7 @@ from fidem.core import (
 from fidem.core.environment import CallNext
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import UnsupportedDefinitionError
-from fidem.memory import MemoryOutbox
+from fidem.ext.memory import MemoryOutbox
 from tests.unit.user_api.packages import app
 from tests.unit.user_api.packages.app.messages import ChargeCommand
 

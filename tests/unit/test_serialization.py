@@ -18,8 +18,8 @@ from fidem.core.serialization import (
     Serializer,
     UnsupportedTypeError,
 )
-from fidem.msgspec import MsgspecSerializer
-from fidem.pydantic import PydanticSerializer
+from fidem.ext.msgspec import MsgspecSerializer
+from fidem.ext.pydantic import PydanticSerializer
 from tests.ids import type_name
 
 

@@ -20,7 +20,7 @@ from examples.events.common import (
     register_and_report,
 )
 from fidem import EffectContext, Fidem, effect_handler
-from fidem.memory import MemoryOutbox
+from fidem.ext.memory import MemoryOutbox
 
 USERS: MutableMapping[str, str] = {}
 ACTIVITY: MutableMapping[str, tuple[str, str]] = {}

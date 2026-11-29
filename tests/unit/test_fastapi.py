@@ -20,7 +20,7 @@ from fidem import (
     guard_input,
     query_handler,
 )
-from fidem.fastapi import Handle, handle_dependency, lifespan
+from fidem.ext.fastapi import Handle, handle_dependency, lifespan
 
 
 @guard_input

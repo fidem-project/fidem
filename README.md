@@ -327,7 +327,7 @@ async with fidem:
 
 #### Outbox в памяти
 
-✅ `MemoryOutbox(options, *, middleware_defs=None)` в `fidem.memory` хранит доставки в памяти процесса: для тестов бизнес-логики и приложений без БД. Это [набор](#пользовательский-api): `Fidem` получает в `definitions` сам outbox, а `EnvironmentImpl` — его `effect_defs` и `dependency_defs`. Диспетчер запускается сервисом. `middleware_defs` заменяют мидлвари Environment для записи в outbox, как в `EffectDef`.
+✅ `MemoryOutbox(options, *, middleware_defs=None)` в `fidem.ext.memory` хранит доставки в памяти процесса: для тестов бизнес-логики и приложений без БД. Это [набор](#пользовательский-api): `Fidem` получает в `definitions` сам outbox, а `EnvironmentImpl` — его `effect_defs` и `dependency_defs`. Диспетчер запускается сервисом. `middleware_defs` заменяют мидлвари Environment для записи в outbox, как в `EffectDef`.
 
 - **Отличия от PostgreSQL.** Событие хранится объектом, без сериализации, поэтому несериализуемое событие тест на памяти не поймает. Доставки не переживают процесс: при остановке `pending`-доставки и отложенные ретраи теряются.
 - **Транзакции.** События транзакции попадают в хранилище, только когда транзакция закрылась без ошибки.
@@ -426,7 +426,7 @@ async with fidem:
 
 ## FastAPI
 
-✅ Интеграция с FastAPI ставится extra `fidem[fastapi]`, модуль — `fidem.fastapi`. Веб-слой только превращает запрос в сообщение и входы гардов, а бизнес-логика и аутентификация остаются в fidem.
+✅ Интеграция с FastAPI ставится extra `fidem[fastapi]`, модуль — `fidem.ext.fastapi`. Веб-слой только превращает запрос в сообщение и входы гардов, а бизнес-логика и аутентификация остаются в fidem.
 
 ```python
 async def access_token(
@@ -479,7 +479,7 @@ async def transfer(command: TransferCommand, handle: HandleDep) -> Transfer:
 
 ✅ **API разделён на два слоя.** Корень `fidem` — API приложения: сообщения, категории эффектов, типы генераторов, транзакции, `Proceed`, контексты, эффекты stdlib, настройки диспетчера outbox, `Error` и ошибки, которые ловят во время работы. Ошибки объявлений пользовательского API — в `fidem.errors`. Сюда же входят [пользовательский API](#пользовательский-api) — декораторы и класс `Fidem`. `fidem.core` — внутренний API, на котором строится API приложения: объявления (`StagedCommandDef`, `EffectDef` и т. п.), `EnvironmentImpl`, движок и ошибки объявлений. Ядро лежит в пакете `fidem/core/` и не импортирует ничего из `fidem` вне него, это проверяет тест.
 
-✅ **Импорт — из корня слоя:** `from fidem import Command`, `from fidem.core import EnvironmentImpl`. Модули реализации можно перестраивать: корни сохраняют имена. Драйверы, сериализаторы и интеграции импортируются из своих модулей (`fidem.asyncpg`, `fidem.memory`, `fidem.pydantic`, `fidem.msgspec`, `fidem.fastapi`), поэтому `import fidem` не требует extras. Корень драйвера тоже даёт только API приложения, а внутреннее, например `AsyncpgOutboxStore`, остаётся в его модулях.
+✅ **Импорт — из корня слоя:** `from fidem import Command`, `from fidem.core import EnvironmentImpl`. Модули реализации можно перестраивать: корни сохраняют имена. Драйверы, сериализаторы и интеграции — расширения — лежат в пакете `fidem/ext/` и импортируются из своих модулей (`fidem.ext.asyncpg`, `fidem.ext.memory`, `fidem.ext.pydantic`, `fidem.ext.msgspec`, `fidem.ext.fastapi`). Корень `fidem` не импортирует ничего из `fidem.ext`, поэтому `import fidem` не требует extras, это проверяет тест. Корень драйвера тоже даёт только API приложения, а внутреннее, например `AsyncpgOutboxStore`, остаётся в его модулях.
 
 ✅ **Ошибки** fidem наследуют `fidem.Error`, поэтому любую ошибку фреймворка можно поймать одним `except`. `ValueError` и `TypeError` из fidem означают ошибку в самом fidem.
 
@@ -504,11 +504,11 @@ async def transfer(command: TransferCommand, handle: HandleDep) -> Transfer:
 | `fidem.core.outbox`                        | Эффект записи [событий](#события) в outbox, [диспетчер](#диспетчер-outbox) и интерфейс хранилища |
 | `fidem.core.stdlib`                        | [Эффекты стандартной библиотеки](#эффекты-стандартной-библиотеки): время, UUID, случайные значения |
 | `fidem.core.serialization`                 | Интерфейс [сериализации](#сериализация), `JsonValue`, ошибки                                    |
-| `fidem.memory`                             | [Outbox в памяти](#outbox-в-памяти)                                                             |
-| `fidem.pydantic`                           | Сериализатор на pydantic                                                                        |
-| `fidem.msgspec`                            | Сериализатор на msgspec                                                                         |
-| `fidem.asyncpg`                            | Соединение [asyncpg](#asyncpg) в транзакции, [миграции](#миграции), запись и диспетчер outbox   |
-| `fidem.fastapi`                            | Интеграция с [FastAPI](#fastapi)                                                                |
+| `fidem.ext.memory`                         | [Outbox в памяти](#outbox-в-памяти)                                                             |
+| `fidem.ext.pydantic`                       | Сериализатор на pydantic                                                                        |
+| `fidem.ext.msgspec`                        | Сериализатор на msgspec                                                                         |
+| `fidem.ext.asyncpg`                        | Соединение [asyncpg](#asyncpg) в транзакции, [миграции](#миграции), запись и диспетчер outbox   |
+| `fidem.ext.fastapi`                        | Интеграция с [FastAPI](#fastapi)                                                                |
 
 ## Что ещё можно построить на знании о приложении
 
