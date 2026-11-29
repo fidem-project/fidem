@@ -7,6 +7,7 @@ import pytest
 from fidem import (
     AtomicEffectful,
     Command,
+    DatabaseWriteEffect,
     EffectContext,
     EffectDependencyLifetime,
     Effectful,
@@ -90,6 +91,12 @@ class LoadEffect(InternalEffect[str]):
 @effect("send")
 @dataclass(frozen=True, slots=True)
 class SendEffect(ExternalWriteEffect[str]):
+    text: str
+
+
+@effect("store")
+@dataclass(frozen=True, slots=True)
+class StoreEffect(DatabaseWriteEffect[str]):
     text: str
 
 
@@ -277,6 +284,16 @@ class TestPlainCommandHandler:
 
         assert isinstance(definition, AtomicCommandDef)
         assert_returns(definition.handler(command=SaveCommand("value")), SendEffect("value"))
+
+    def test_defines_atomic_command_of_plain_function_with_database_write(self) -> None:
+        @command_handler
+        def save(command: SaveCommand) -> StoreEffect:
+            return StoreEffect(command.value)
+
+        definition = declared_definition(save)
+
+        assert isinstance(definition, AtomicCommandDef)
+        assert_returns(definition.handler(command=SaveCommand("value")), StoreEffect("value"))
 
     def test_keeps_signature_of_plain_function_for_dependency_injection(self) -> None:
         @command_handler

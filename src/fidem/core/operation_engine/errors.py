@@ -76,7 +76,7 @@ class UnsupportedEffectError(Error):
 
 
 class UnsupportedAtomicResultError(Error):
-    """An atomic handler returned neither a write transaction effect nor an external write effect."""
+    """An atomic handler returned something other than a write transaction effect, an external or a database write."""
 
     def __init__(self, result: object) -> None:
         super().__init__(result)

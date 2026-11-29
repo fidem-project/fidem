@@ -4,6 +4,7 @@ from typing import Any, Final, Never
 
 from fidem.core.effects import (
     DatabaseReadEffect,
+    DatabaseWriteEffect,
     Effect,
     Effectful,
     ExternalReadEffect,
@@ -74,11 +75,15 @@ type QueryEffectful[ResultT] = Effectful[ResultT, QueryEffect]
 """The generator of a query handler."""
 type QueryHandler[ResultT] = Callable[..., QueryEffectful[ResultT]]
 type AtomicEffectful[ResultT, EventT: Event = Never] = Effectful[
-    WriteTransactionEffect[ResultT, EventT] | ExternalWriteEffect[ResultT],
+    WriteTransactionEffect[ResultT, EventT] | ExternalWriteEffect[ResultT] | DatabaseWriteEffect[ResultT],
     QueryEffect,
 ]
 """The generator of an atomic handler."""
-ATOMIC_WRITE_TYPES: Final[tuple[type[Effect[Any]], ...]] = (WriteTransactionEffect, ExternalWriteEffect)
+ATOMIC_WRITE_TYPES: Final[tuple[type[Effect[Any]], ...]] = (
+    WriteTransactionEffect,
+    ExternalWriteEffect,
+    DatabaseWriteEffect,
+)
 """Runtime counterpart of the writes `AtomicEffectful` returns."""
 type AtomicHandler[ResultT, EventT: Event = Never] = Callable[..., AtomicEffectful[ResultT, EventT]]
 type StagedEffectful[ResultT, EventT: Event = Never] = Effectful[ResultT, Effect[Any] | EventT]
