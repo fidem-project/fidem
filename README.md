@@ -21,7 +21,7 @@ fidem — Python-фреймворк для бизнес-логики. Его ц�
 
 ## Установка
 
-Нужен Python 3.13 или новее. Драйвер PostgreSQL и сериализатор ставятся как extras:
+Нужен Python 3.13 или новее. Драйвер PostgreSQL, сериализатор и интеграция с FastAPI ставятся как extras:
 
 ```shell
 uv add "fidem[asyncpg,pydantic] @ git+https://github.com/maximsakhno/fidem"
@@ -102,7 +102,7 @@ async with fidem:
 - [atomic-команды](examples/06_atomic_commands.py);
 - [запросы](examples/07_queries.py);
 - [события](examples/events): общая бизнес-логика в [`common.py`](examples/events/common.py), которую варианты находят автодискавери, и два варианта outbox — [в памяти](examples/events/in_memory.py) и [в PostgreSQL](examples/events/in_postgres.py). Запуск — `uv run python -m examples.events.in_memory`;
-- [веб-приложение на FastAPI](examples/webapp): кошельки со входом по паролю, atomic-переводом, запросами и событиями через outbox в PostgreSQL. Веб-процесс пишет события, воркер их доставляет. Запуск описан в [`__init__.py`](examples/webapp/__init__.py), зависимости — в группе `examples`.
+- [веб-приложение на FastAPI](examples/webapp): кошельки со входом по паролю, atomic-переводом, запросами и событиями через outbox в PostgreSQL. Веб-слой построен на [интеграции с FastAPI](#fastapi). Веб-процесс пишет события, воркер их доставляет. Запуск описан в [`__init__.py`](examples/webapp/__init__.py), uvicorn — в группе `examples`.
 
 ## Пользовательский API
 
@@ -424,6 +424,35 @@ async with fidem:
 
 📋 Команды разных режимов можно вызывать друг из друга. ❓ Правила сочетания режимов и видов обработчиков.
 
+## FastAPI
+
+✅ Интеграция с FastAPI ставится extra `fidem[fastapi]`, модуль — `fidem.fastapi`. Веб-слой только превращает запрос в сообщение и входы гардов, а бизнес-логика и аутентификация остаются в fidem.
+
+```python
+async def access_token(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))],
+) -> AccessToken:
+    return AccessToken(None if credentials is None else credentials.credentials)
+
+
+HandleDep = Annotated[Handle, Depends(handle_dependency(access_token))]
+app = FastAPI(lifespan=lifespan(fidem))
+
+
+@app.post("/transfers")
+async def transfer(command: TransferCommand, handle: HandleDep) -> Transfer:
+    return await handle(command)
+```
+
+- **Запуск.** `lifespan(fidem)` — lifespan приложения FastAPI: он запускает `fidem` вместе с приложением и кладёт его в `app.state`. Свой lifespan приложение вкладывает в этот: `async with lifespan(fidem)(app): ...`. Приложение, вложенное через `mount`, `app.state` родителя не видит.
+- **Входы гардов.** Каждый аргумент `handle_dependency(*inputs)` — FastAPI-зависимость, которая возвращает [вход](#входы-гардов). Поэтому заголовки и куки разбирает FastAPI, а схема безопасности попадает в OpenAPI. Все входы передаются в каждое сообщение.
+- **`Handle`** выполняет сообщение с входами и `message_id` запроса и возвращает результат операции. `handle_dependency` возвращает саму зависимость, а `Annotated` приложение пишет у себя, потому что тайпчекер не принимает вызов функции в аннотации.
+- **Идемпотентность.** У запроса с заголовком `Idempotency-Key` `message_id` — хеш метода, пути, query string, заголовка `Authorization`, ключа и тела, поэтому повтор того же запроса — та же операция. Тело формы хешируется после разбора: полями и содержимым файлов. Другое имя заголовка задаёт `idempotency_header`. Без заголовка `message_id` случайный.
+  - `Authorization` входит в хеш, чтобы два клиента с одним ключом не получили одну операцию. Куки не входят, поэтому клиенты, вошедшие через куку, с одним ключом получат один `message_id`. У одного пользователя с двумя токенами ID разные.
+  - Ключ с другим телом начинает новую операцию. 📋 Отвергать такой запрос, когда появится идемпотентность на входе.
+  - ❓ Привязывать `message_id` к отправителю, которого знают только гарды.
+- **Ошибки** переводит в HTTP-статусы приложение: доменные ошибки у каждого приложения свои, а ошибки fidem означают ошибку в коде и дают 500.
+
 ## Архитектура
 
 **Ядро минималистично.** В ядре только то, что нельзя сделать вне его. Ретраи, кеши, идемпотентность и подобное — мидлвари и хелперы, а частные случаи сводятся к общей форме вне ядра.
@@ -450,7 +479,7 @@ async with fidem:
 
 ✅ **API разделён на два слоя.** Корень `fidem` — API приложения: сообщения, категории эффектов, типы генераторов, транзакции, `Proceed`, контексты, эффекты stdlib, настройки диспетчера outbox, `Error` и ошибки, которые ловят во время работы. Ошибки объявлений пользовательского API — в `fidem.errors`. Сюда же входят [пользовательский API](#пользовательский-api) — декораторы и класс `Fidem`. `fidem.core` — внутренний API, на котором строится API приложения: объявления (`StagedCommandDef`, `EffectDef` и т. п.), `EnvironmentImpl`, движок и ошибки объявлений. Ядро лежит в пакете `fidem/core/` и не импортирует ничего из `fidem` вне него, это проверяет тест.
 
-✅ **Импорт — из корня слоя:** `from fidem import Command`, `from fidem.core import EnvironmentImpl`. Модули реализации можно перестраивать: корни сохраняют имена. Драйверы и сериализаторы импортируются из своих модулей (`fidem.asyncpg`, `fidem.memory`, `fidem.pydantic`, `fidem.msgspec`), поэтому `import fidem` не требует extras. Корень драйвера тоже даёт только API приложения, а внутреннее, например `AsyncpgOutboxStore`, остаётся в его модулях.
+✅ **Импорт — из корня слоя:** `from fidem import Command`, `from fidem.core import EnvironmentImpl`. Модули реализации можно перестраивать: корни сохраняют имена. Драйверы, сериализаторы и интеграции импортируются из своих модулей (`fidem.asyncpg`, `fidem.memory`, `fidem.pydantic`, `fidem.msgspec`, `fidem.fastapi`), поэтому `import fidem` не требует extras. Корень драйвера тоже даёт только API приложения, а внутреннее, например `AsyncpgOutboxStore`, остаётся в его модулях.
 
 ✅ **Ошибки** fidem наследуют `fidem.Error`, поэтому любую ошибку фреймворка можно поймать одним `except`. `ValueError` и `TypeError` из fidem означают ошибку в самом fidem.
 
@@ -479,6 +508,7 @@ async with fidem:
 | `fidem.pydantic`                           | Сериализатор на pydantic                                                                        |
 | `fidem.msgspec`                            | Сериализатор на msgspec                                                                         |
 | `fidem.asyncpg`                            | Соединение [asyncpg](#asyncpg) в транзакции, [миграции](#миграции), запись и диспетчер outbox   |
+| `fidem.fastapi`                            | Интеграция с [FastAPI](#fastapi)                                                                |
 
 ## Что ещё можно построить на знании о приложении
 

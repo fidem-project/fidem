@@ -46,10 +46,12 @@ pydantic = [
 msgspec = [
     "msgspec>=0.22.0",
 ]
+fastapi = [
+    "fastapi>=0.165.0",
+]
 
 [dependency-groups]
 examples = [
-    "fastapi>=0.165.0",
     "uvicorn>=0.55.0",
 ]
 lint = [
@@ -70,9 +72,9 @@ test = [
     "testcontainers>=4.15.0",
     "pydantic>=2.14.4",
     "msgspec>=0.22.0",
+    "fastapi>=0.165.0",
     "httpx>=0.29.0",
-    # The tests of the web application example run it.
-    { include-group = "examples" },
+    "python-multipart>=0.0.34",
 ]
 
 [tool.uv]
