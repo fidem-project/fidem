@@ -9,6 +9,7 @@ from fidem.core.di.core import DependencyKey, make_message_dependencies
 from fidem.core.effects import (
     DatabaseEffect,
     DatabaseReadEffect,
+    DatabaseWriteEffect,
     Effect,
     EffectContext,
     Effectful,
@@ -470,6 +471,9 @@ def _run_atomic_handler(handler: GuardedFunction, execution: _Execution) -> Exec
         generate_effect_id=_EffectIdGenerator(execution.seed),
     )
     write = yield from _run(handler.call(execution.values), read_planner)
+    if isinstance(write, DatabaseWriteEffect):
+        # A single database write runs as if the handler returned a call of a transaction of this write.
+        write = IMPLICIT_WRITE_TRANSACTION(write)
     if isinstance(write, WriteTransactionEffect):
         # The events of the transaction are written in it.
         transaction_plan = _run_writing_events(

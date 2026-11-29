@@ -172,6 +172,19 @@ class TestTransactions:
         assert result is None
         assert await fetch_values(pool, first_id, second_id) == ["first", "second"]
 
+    async def test_commits_single_database_write_of_atomic_command(self, pool: Pool) -> None:
+        def handler() -> AtomicEffectful[None]:
+            yield from ()
+            return SaveItemEffect(item_id, "value")
+
+        item_id = uuid4().hex
+        environment = make_environment(pool, command_defs=[AtomicCommandDef("test", TestCommand, handler)])
+
+        async with environment:
+            await environment.handle(TestCommand())
+
+        assert await fetch_values(pool, item_id) == ["value"]
+
     async def test_rolls_back_transaction_of_atomic_command_when_it_fails(self, pool: Pool) -> None:
         @WriteTransaction
         def save_item() -> WriteTransactionEffectful[None]:

@@ -166,15 +166,11 @@ def current_user(session: Session) -> Effectful[User, QueryEffect]:
 
 
 # ── Users and sessions ────────────────────────────────────
-@WriteTransaction
-def create_user(email: Email, password: PasswordHash) -> WriteTransactionEffectful[User]:
-    return (yield from CreateUserEffect(email, password))
-
-
+# A single database write needs no transaction of its own, the engine wraps it in one.
 @command_handler
 def register_user(command: RegisterUserCommand) -> AtomicEffectful[User]:
     salt = yield from RandomBytesEffect(SALT_SIZE)
-    return create_user(command.email, PasswordHash.create(command.password, salt))
+    return CreateUserEffect(command.email, PasswordHash.create(command.password, salt))
 
 
 @WriteTransaction
@@ -195,15 +191,10 @@ def log_in(command: LogInCommand) -> AtomicEffectful[SessionToken]:
     return start_session(session, token)
 
 
-@WriteTransaction
-def end_session(session: Session) -> WriteTransactionEffectful[None]:
-    yield from DeleteSessionEffect(session.token_hash)
-
-
 # An atomic handler without reads is a plain function that returns its write.
 @command_handler
-def log_out(session: Session, command: LogOutCommand) -> WriteTransactionEffect[None]:
-    return end_session(session)
+def log_out(session: Session, command: LogOutCommand) -> DeleteSessionEffect:
+    return DeleteSessionEffect(session.token_hash)
 
 
 # ── Transfers ─────────────────────────────────────────────

@@ -1,5 +1,6 @@
 from fidem.core.effects import (
     ControlEffect,
+    DatabaseEffect,
     DatabaseReadEffect,
     DatabaseWriteEffect,
     ExternalReadEffect,
@@ -26,6 +27,10 @@ class TestDatabaseReadEffect(DatabaseReadEffect[str]):
 
 class TestDatabaseWriteEffect(DatabaseWriteEffect[str]):
     pass
+
+
+class TestDatabaseEffect(DatabaseEffect[str]):
+    """A database effect that is neither a read nor a write."""
 
 
 class TestControlEffect(ControlEffect[str]):

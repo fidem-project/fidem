@@ -226,7 +226,8 @@ def _is_atomic(function: Callable[..., object]) -> bool:
     """Tells an atomic handler from a staged one by its return type.
 
     A generator function returns `AtomicEffectful` or `StagedEffectful`, aliases of them count too. A plain function
-    returns the write of an atomic handler, a write transaction or an external write, or the result of a staged one.
+    returns the write of an atomic handler, a write transaction, an external or a database write, or the result of a
+    staged one.
     """
     return_type = get_return_type(function)
     if is_plain_function(function):

@@ -29,9 +29,16 @@ from fidem.core.operation_engine.instructions import (
     RunTransactionInstruction,
 )
 from fidem.core.testing import YieldStep, assert_generator
-from fidem.core.transactions import IMPLICIT_READ_TRANSACTION, WriteTransaction, WriteTransactionEffectful
+from fidem.core.transactions import (
+    IMPLICIT_READ_TRANSACTION,
+    IMPLICIT_WRITE_TRANSACTION,
+    WriteTransaction,
+    WriteTransactionEffect,
+    WriteTransactionEffectful,
+)
 from tests.effects import (
     TestControlEffect,
+    TestDatabaseEffect,
     TestDatabaseReadEffect,
     TestDatabaseWriteEffect,
     TestExternalReadEffect,
@@ -262,6 +269,25 @@ class TestExecuteAtomic:
             execution_plan.send("read_result write_result")
         assert exc_info.value.value == "read_result write_result"
 
+    def test_runs_database_write_effect_returned_by_handler_in_implicit_transaction(self) -> None:
+        def handler() -> AtomicEffectful[str]:
+            yield from ()
+            return write
+
+        write = TestDatabaseWriteEffect()
+        command = TestCommand()
+        execution_plan = make_engine(handler, command_def_type=AtomicCommandDef).handle(command, MESSAGE_CONTEXT)
+
+        assert_runs_in_transaction(
+            instruction=execution_plan.send(None),
+            transaction=IMPLICIT_WRITE_TRANSACTION,
+            effect_instruction=make_expected_instruction(write, command),
+            result="write_result",
+        )
+        with pytest.raises(StopIteration) as exc_info:
+            execution_plan.send("write_result")
+        assert exc_info.value.value == "write_result"
+
     def test_yields_external_write_effect_returned_by_handler_and_returns_its_result(self) -> None:
         def handler() -> AtomicEffectful[str]:
             yield from read
@@ -338,10 +364,17 @@ class TestExecuteAtomic:
 
     @pytest.mark.parametrize(
         argnames="result",
-        argvalues=["not_a_write", TestDatabaseWriteEffect(), read_transaction(), write_transaction, not_a_transaction],
+        argvalues=[
+            "not_a_write",
+            TestDatabaseReadEffect(),
+            TestDatabaseEffect(),
+            read_transaction(),
+            write_transaction,
+            not_a_transaction,
+        ],
         ids=type_name,
     )
-    def test_raises_unsupported_atomic_result_error_when_handler_returns_neither_transaction_nor_external_write(
+    def test_raises_unsupported_atomic_result_error_when_handler_returns_no_write(
         self,
         result: object,
     ) -> None:
@@ -413,20 +446,18 @@ class TestExecuteAtomic:
         assert result == "effect_error"
 
     @pytest.mark.parametrize(
-        argnames="write", argvalues=[TestDatabaseWriteEffect(), TestExternalWriteEffect()], ids=type_name
+        argnames="write",
+        argvalues=[TestDatabaseWriteEffect(), TestExternalWriteEffect(), write_transaction()],
+        ids=type_name,
     )
     def test_generates_write_effect_ids_after_read_effect_ids_like_staged_handler(
         self,
-        write: TestDatabaseWriteEffect | TestExternalWriteEffect,
+        write: TestDatabaseWriteEffect | TestExternalWriteEffect | WriteTransactionEffect[str],
     ) -> None:
-        @WriteTransaction
-        def transaction() -> WriteTransactionEffectful[str]:
-            return (yield from TestDatabaseWriteEffect())
-
-        def atomic_handler() -> Effectful[object, Effect[Any]]:
+        def atomic_handler() -> AtomicEffectful[str]:
             yield from TestInternalEffect()
             yield from TestDatabaseReadEffect()
-            return write if isinstance(write, TestExternalWriteEffect) else transaction()
+            return write
 
         def staged_handler() -> Effectful[str, Effect[Any]]:
             yield from TestInternalEffect()
