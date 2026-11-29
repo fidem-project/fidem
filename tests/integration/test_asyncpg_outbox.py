@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 from asyncpg import Connection, InvalidTextRepresentationError, Pool, Record, UniqueViolationError
 
-from fidem.asyncpg import AsyncpgConnectionDef, AsyncpgOutbox
 from fidem.core.di.effects import EffectDependencyDef
 from fidem.core.effects import DatabaseWriteEffect
 from fidem.core.environment import EffectDef, EnvironmentImpl
@@ -21,7 +20,8 @@ from fidem.core.operation_engine.definitions import (
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.serialization import Serializer
 from fidem.core.transactions import WriteTransaction, WriteTransactionEffectful
-from fidem.pydantic import PydanticSerializer
+from fidem.ext.asyncpg import AsyncpgConnectionDef, AsyncpgOutbox
+from fidem.ext.pydantic import PydanticSerializer
 from tests.messages import TestCommand
 
 pytestmark = [

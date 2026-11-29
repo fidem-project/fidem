@@ -6,7 +6,7 @@ from signal import SIGINT, SIGTERM
 
 from examples.webapp.application import create_fidem
 from examples.webapp.settings import Settings
-from fidem.asyncpg import AsyncpgOutbox
+from fidem.ext.asyncpg import AsyncpgOutbox
 
 
 async def main() -> None:

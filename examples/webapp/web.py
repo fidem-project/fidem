@@ -26,8 +26,8 @@ from examples.webapp.logic import (
     TransferCommand,
 )
 from examples.webapp.settings import Settings
-from fidem.asyncpg import AsyncpgOutbox
-from fidem.fastapi import Handle, handle_dependency, lifespan
+from fidem.ext.asyncpg import AsyncpgOutbox
+from fidem.ext.fastapi import Handle, handle_dependency, lifespan
 
 __all__ = [
     "create_app",

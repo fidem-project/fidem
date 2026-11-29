@@ -8,7 +8,6 @@ from typing import Any, Final, NamedTuple, Self, cast
 from asyncpg import Connection, Pool, Record
 
 from fidem._bundle import Bundle
-from fidem.asyncpg.migrations import MigrationSection, load_section
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.effects import EffectId
 from fidem.core.environment import EffectDef, EffectMiddlewareDef, Environment
@@ -24,6 +23,7 @@ from fidem.core.outbox import (
     wait_for_change,
 )
 from fidem.core.serialization import Codec, Serializer
+from fidem.ext.asyncpg.migrations import MigrationSection, load_section
 
 __all__ = [
     "OUTBOX_SECTION",

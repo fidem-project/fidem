@@ -1,11 +1,11 @@
-from fidem.asyncpg.connection import (
+from fidem.ext.asyncpg.connection import (
     AsyncpgConnectionDef,
     AsyncpgDatabase,
     AsyncpgTransactionOptions,
     IsolationLevel,
     TransactionRolledBackError,
 )
-from fidem.asyncpg.migrations import (
+from fidem.ext.asyncpg.migrations import (
     DuplicateMigrationSectionError,
     MigrationChangedError,
     MigrationSection,
@@ -14,7 +14,7 @@ from fidem.asyncpg.migrations import (
     SectionName,
     migrate,
 )
-from fidem.asyncpg.outbox import (
+from fidem.ext.asyncpg.outbox import (
     OUTBOX_SECTION,
     AsyncpgOutbox,
 )

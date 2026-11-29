@@ -1,4 +1,4 @@
-from fidem.asyncpg import AsyncpgOutbox
+from fidem.ext.asyncpg import AsyncpgOutbox
 
 
 class TestAsyncpgOutbox:

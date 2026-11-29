@@ -28,13 +28,13 @@ from examples.events.common import (
     register_and_report,
 )
 from fidem import EffectContext, Fidem, dependency, effect_handler, instance
-from fidem.asyncpg import (
+from fidem.ext.asyncpg import (
     OUTBOX_SECTION,
     AsyncpgDatabase,
     AsyncpgOutbox,
     migrate,
 )
-from fidem.pydantic import PydanticSerializer
+from fidem.ext.pydantic import PydanticSerializer
 
 DATABASE_URL = environ.get("DATABASE_URL", "postgresql://postgres@localhost:5432/postgres")
 SCHEMA = """

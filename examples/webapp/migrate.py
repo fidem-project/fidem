@@ -6,7 +6,7 @@ from asyncpg import create_pool
 
 from examples.webapp.postgres import WEBAPP_SECTION
 from examples.webapp.settings import Settings
-from fidem.asyncpg import OUTBOX_SECTION, migrate
+from fidem.ext.asyncpg import OUTBOX_SECTION, migrate
 
 
 async def main() -> None:

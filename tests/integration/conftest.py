@@ -7,7 +7,7 @@ import pytest_asyncio
 from asyncpg import CannotConnectNowError, Pool, create_pool
 from testcontainers.core.container import DockerContainer
 
-from fidem.asyncpg import OUTBOX_SECTION, migrate
+from fidem.ext.asyncpg import OUTBOX_SECTION, migrate
 
 POSTGRES_IMAGE: Final = "postgres:17-alpine"
 POSTGRES_PORT: Final = 5432

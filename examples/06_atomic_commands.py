@@ -34,7 +34,7 @@ from fidem import (
     effect_handler,
     query_handler,
 )
-from fidem.asyncpg import AsyncpgDatabase
+from fidem.ext.asyncpg import AsyncpgDatabase
 
 DATABASE_URL = environ.get("DATABASE_URL", "postgresql://postgres@localhost:5432/postgres")
 SCHEMA = """

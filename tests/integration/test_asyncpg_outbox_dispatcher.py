@@ -8,11 +8,6 @@ from uuid import uuid4
 import pytest
 from asyncpg import Pool, Record
 
-from fidem.asyncpg import (
-    AsyncpgConnectionDef,
-    AsyncpgOutbox,
-)
-from fidem.asyncpg.outbox import AsyncpgOutboxStore
 from fidem.core.di.effects import EffectDependencyDef
 from fidem.core.effects import InternalEffect
 from fidem.core.environment import EffectDef, EnvironmentImpl
@@ -21,7 +16,12 @@ from fidem.core.operation_engine.definitions import EventDef, StagedCommandDef, 
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.outbox import OutboxDispatcherOptions, RetryPolicy
 from fidem.core.serialization import Serializer
-from fidem.pydantic import PydanticSerializer
+from fidem.ext.asyncpg import (
+    AsyncpgConnectionDef,
+    AsyncpgOutbox,
+)
+from fidem.ext.asyncpg.outbox import AsyncpgOutboxStore
+from fidem.ext.pydantic import PydanticSerializer
 from tests.messages import TestCommand
 
 pytestmark = [

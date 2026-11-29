@@ -14,7 +14,7 @@ from examples.webapp.application import create_fidem
 from examples.webapp.postgres import WEBAPP_SECTION
 from examples.webapp.settings import Settings
 from examples.webapp.web import create_app
-from fidem.asyncpg import OUTBOX_SECTION, AsyncpgOutbox, migrate
+from fidem.ext.asyncpg import OUTBOX_SECTION, AsyncpgOutbox, migrate
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),

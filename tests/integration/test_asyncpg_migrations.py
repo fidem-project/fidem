@@ -8,7 +8,7 @@ import pytest
 import pytest_asyncio
 from asyncpg import DivisionByZeroError, Pool, create_pool
 
-from fidem.asyncpg import DuplicateMigrationSectionError, MigrationChangedError, MigrationSection, migrate
+from fidem.ext.asyncpg import DuplicateMigrationSectionError, MigrationChangedError, MigrationSection, migrate
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -170,7 +170,7 @@ async def test_concurrent_migrations_apply_each_migration_once(pool: Pool) -> No
 
 
 async def test_migrate_logs_applied_migrations(pool: Pool, caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(INFO, logger="fidem.asyncpg.migrations")
+    caplog.set_level(INFO, logger="fidem.ext.asyncpg.migrations")
     section = MigrationSection(name=unique_name(), migrations=("SELECT 1", "SELECT 2"))
 
     await migrate(pool, [section])

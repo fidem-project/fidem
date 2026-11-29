@@ -2,8 +2,8 @@ from examples import webapp
 from examples.webapp.postgres import pool
 from examples.webapp.settings import Settings
 from fidem import Definition, Fidem, instance
-from fidem.asyncpg import AsyncpgDatabase
-from fidem.pydantic import PydanticSerializer
+from fidem.ext.asyncpg import AsyncpgDatabase
+from fidem.ext.pydantic import PydanticSerializer
 
 __all__ = [
     "create_fidem",
