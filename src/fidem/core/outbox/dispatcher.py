@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from logging import ERROR, WARNING, getLogger
 from random import uniform
+from time import perf_counter
 from traceback import format_exception
 from types import TracebackType
 from typing import Any, Self
@@ -161,6 +162,11 @@ class OutboxDispatcher:
 
     async def __aenter__(self) -> Self:
         self._dispatching = create_task(self._dispatch(), name="fidem.outbox.dispatcher")
+        _logger.info(
+            "Outbox dispatcher started, up to %s deliveries at once, polling every %s",
+            self._options.concurrency,
+            self._options.poll_interval,
+        )
         return self
 
     async def __aexit__(
@@ -177,13 +183,20 @@ class OutboxDispatcher:
             self._dispatching = None
         try:
             if self._deliveries:
-                await wait(self._deliveries, timeout=self._options.stop_timeout.total_seconds())
+                stop_timeout = self._options.stop_timeout
+                _logger.info(
+                    "Outbox dispatcher stopping, waiting up to %s for %s deliveries",
+                    stop_timeout,
+                    len(self._deliveries),
+                )
+                await wait(self._deliveries, timeout=stop_timeout.total_seconds())
         finally:
             # Also when the stop itself is cancelled, because the environment closes the dependencies next.
             running = [task for task in self._deliveries if not task.done()]
             for task in running:
                 task.cancel()
             if running:
+                _logger.warning("Outbox dispatcher cancelled %s running deliveries", len(running))
                 await wait(running)
 
     async def _dispatch(self) -> None:
@@ -257,6 +270,7 @@ class OutboxDispatcher:
             _logger.exception("Outbox dispatcher failed to record the result of delivery %s", delivery.message_id)
 
     async def _attempt(self, delivery: OutboxDelivery[Any]) -> None:
+        started_at = perf_counter()
         try:
             try:
                 event = self._store.load_event(delivery)
@@ -271,6 +285,13 @@ class OutboxDispatcher:
             await self._fail(delivery, exc)
         else:
             await self._store.complete(delivery)
+            _logger.debug(
+                "Delivered %s of event %s to handler %s in %.3f s",
+                delivery.message_id,
+                delivery.event_name,
+                delivery.handler,
+                perf_counter() - started_at,
+            )
 
     async def _fail(self, delivery: OutboxDelivery[Any], exc: Exception) -> None:
         retry_delay = self._options.retry_policy.retry_delay(delivery.attempts)
