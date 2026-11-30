@@ -112,7 +112,7 @@ async def test_email_is_taken_in_any_case(client: AsyncClient) -> None:
 
 async def test_retried_registration_returns_the_same_user(client: AsyncClient) -> None:
     body = {"email": new_email(), "password": PASSWORD}
-    headers = {"Idempotency-Key": "registration"}
+    headers = {"Idempotency-Key": uuid4().hex}
 
     first = await client.post("/users", json=body, headers=headers)
     retry = await client.post("/users", json=body, headers=headers)
@@ -173,8 +173,10 @@ async def test_retried_transfer_moves_the_money_once(client: AsyncClient) -> Non
     sender = await register_and_log_in(client)
     recipient = await register_and_log_in(client)
 
-    first = await transfer(client, sender, recipient.email, "30", idempotency_key="transfer")
-    retry = await transfer(client, sender, recipient.email, "30", idempotency_key="transfer")
+    idempotency_key = uuid4().hex
+
+    first = await transfer(client, sender, recipient.email, "30", idempotency_key=idempotency_key)
+    retry = await transfer(client, sender, recipient.email, "30", idempotency_key=idempotency_key)
 
     assert retry.json() == first.json()
     assert (await balance(client, sender), await balance(client, recipient)) == ("70", "130")
