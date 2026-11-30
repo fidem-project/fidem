@@ -21,7 +21,7 @@ from fidem import (
     Command,
     DatabaseReadEffect,
     DatabaseWriteEffect,
-    EffectContext,
+    EffectId,
     Fidem,
     Query,
     QueryEffectful,
@@ -128,12 +128,12 @@ async def handle_change_balance(connection: Connection, effect: ChangeBalanceEff
 async def handle_record_transfer(
     connection: Connection,
     effect: RecordTransferEffect,
-    context: EffectContext,
+    effect_id: EffectId,
 ) -> bool:
     recorded_id = await connection.fetchval(
         "INSERT INTO transfers (id, source_id, target_id, amount) VALUES ($1, $2, $3, $4)"
         " ON CONFLICT (id) DO NOTHING RETURNING id",
-        context.effect_id,
+        effect_id,
         effect.source_id,
         effect.target_id,
         effect.amount,

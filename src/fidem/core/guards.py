@@ -3,14 +3,13 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from fidem.core.di.core import (
-    MESSAGE_CONTEXT_KEY,
+    MESSAGE_ID_KEY,
     MESSAGE_KEY,
     BoundProvider,
     DependencyArgument,
     DependencyGraph,
     DependencyKey,
     DependencyName,
-    DuplicateDependencyError,
     Node,
     Provider,
     check_generator_function,
@@ -146,7 +145,7 @@ class PreparedGuards:
 class GuardContainer:
     """Validates guards and prepares everything needed to run them."""
 
-    _BUILTIN_NODES: ClassVar[Collection[Node]] = (Node(key=MESSAGE_CONTEXT_KEY),)
+    _BUILTIN_NODES: ClassVar[Collection[Node]] = (Node(key=MESSAGE_ID_KEY, narrowable=True),)
 
     def __init__(
         self,
@@ -163,7 +162,6 @@ class GuardContainer:
             *(Node(key=_make_input_key(input_type)) for input_type in self._input_types),
         )
         providers = tuple(GuardProvider.make(guard_def) for guard_def in guard_defs if isinstance(guard_def, GuardDef))
-        self._check_guard_types(providers)
         self._graph: DependencyGraph[GuardProvider] = DependencyGraph(
             providers=providers,
             subject_key=MESSAGE_KEY,
@@ -181,16 +179,6 @@ class GuardContainer:
             # A protocol that is not runtime checkable or a special form such as `Any` is a class too.
             raise UnsupportedGuardInputTypeError(input_type) from exc
         return input_type
-
-    def _check_guard_types(self, providers: Collection[GuardProvider]) -> None:
-        """Rejects a guard whose value could be taken for an input, so a guard never shadows an input."""
-        for provider in providers:
-            guard_type = provider.key.type
-            if isinstance(guard_type, type) and any(
-                issubclass(guard_type, input_type) or issubclass(input_type, guard_type)
-                for input_type in self._input_types
-            ):
-                raise DuplicateDependencyError(provider.key)
 
     def prepare(
         self,

@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import Mock
 
-from fidem.core.effects import EffectContext
-from fidem.core.messages import MessageContext
+from fidem.core.effects import EffectId
+from fidem.core.messages import MessageId
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
@@ -43,9 +43,9 @@ def make_instruction(
     effect_id: str = "test_effect_id",
 ) -> CallEffectHandlerInstruction[str]:
     effect_call = EffectCall(
-        message_context=MessageContext(message_id="test_message_id"),
+        message_id=MessageId("test_message_id"),
         message=TestCommand(),
-        effect_context=EffectContext(effect_id=effect_id),
+        effect_id=EffectId(effect_id),
         effect=TestInternalEffect() if effect is None else effect,
     )
     return CallEffectHandlerInstruction(call=effect_call)

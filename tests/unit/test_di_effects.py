@@ -20,7 +20,7 @@ from fidem.core.di.core import (
     UnsupportedReturnTypeError,
 )
 from fidem.core.di.effects import (
-    EFFECT_CONTEXT_KEY,
+    EFFECT_ID_KEY,
     EFFECT_KEY,
     TRANSACTION_CONTEXT_KEY,
     DependencyFactory,
@@ -33,11 +33,11 @@ from fidem.core.di.effects import (
     Scopes,
     TransactionDependencyAccessError,
 )
-from fidem.core.effects import Effect, EffectContext
-from fidem.core.messages import Event, Message, MessageContext
+from fidem.core.effects import Effect, EffectId
+from fidem.core.messages import Event, Message, MessageId
 from fidem.core.transactions import IMPLICIT_WRITE_TRANSACTION, TransactionContext
 from tests.effects import TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
-from tests.messages import TestCommand
+from tests.messages import RequestId, TestCommand
 
 
 class BaseService:
@@ -63,9 +63,9 @@ class Generic[T]:
 @dataclass(frozen=True, slots=True)
 class BuiltinDependencies:
     message: Message[Any]
-    message_context: MessageContext
+    message_id: MessageId
     effect: Effect[Any]
-    effect_context: EffectContext
+    effect_id: EffectId
 
 
 async def make_service() -> AsyncGenerator[Service]:
@@ -463,11 +463,11 @@ class TestBuiltinDependencies:
     async def test_passes_builtin_dependencies_into_factories(self) -> None:
         async def service(
             message: Message[Any],
-            message_context: MessageContext,
+            message_id: MessageId,
             effect: Effect[Any],
-            effect_context: EffectContext,
+            effect_id: EffectId,
         ) -> AsyncGenerator[Service]:
-            calls.append(BuiltinDependencies(message, message_context, effect, effect_context))
+            calls.append(BuiltinDependencies(message, message_id, effect, effect_id))
             yield Service()
 
         async def handler(service: Service) -> None:
@@ -481,16 +481,66 @@ class TestBuiltinDependencies:
             effect=effect,
         )
 
-        assert calls == [BuiltinDependencies(MESSAGE, MESSAGE_CONTEXT, effect, EFFECT_CONTEXT)]
+        assert calls == [BuiltinDependencies(MESSAGE, MESSAGE_ID, effect, EFFECT_ID)]
 
     def test_raises_duplicate_dependency_error_when_dependency_has_builtin_key(self) -> None:
-        async def effect_context() -> AsyncGenerator[EffectContext]:
-            yield EffectContext(effect_id="test")
+        async def effect_id() -> AsyncGenerator[EffectId]:
+            yield EffectId("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(effect_context, name="effect_context")])
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(effect_id, name="effect_id")])
 
-        assert exc_info.value.args == (EFFECT_CONTEXT_KEY,)
+        assert exc_info.value.args == (EFFECT_ID_KEY,)
+
+    @pytest.mark.parametrize(
+        argnames="id_type",
+        argvalues=[MessageId, EffectId, RequestId],
+        ids=["message_id", "effect_id", "subclass"],
+    )
+    def test_raises_duplicate_dependency_error_when_dependency_could_be_taken_for_builtin_id(
+        self,
+        id_type: type[str],
+    ) -> None:
+        async def other_id() -> AsyncGenerator[str]:
+            yield id_type("test")
+
+        with pytest.raises(DuplicateDependencyError) as exc_info:
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(other_id, type=id_type)])
+
+        assert exc_info.value.args == (DependencyKey(name="", type=id_type),)
+
+    def test_raises_duplicate_dependency_error_when_dependency_could_be_taken_for_transaction_context(self) -> None:
+        class SpecialTransactionContext(TransactionContext):
+            pass
+
+        async def transaction_context() -> AsyncGenerator[SpecialTransactionContext]:
+            yield SpecialTransactionContext(transaction=IMPLICIT_WRITE_TRANSACTION)
+
+        with pytest.raises(DuplicateDependencyError) as exc_info:
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(transaction_context)])
+
+        assert exc_info.value.args == (DependencyKey(name="", type=SpecialTransactionContext),)
+
+    async def test_does_not_pass_builtin_ids_into_str_parameter(self) -> None:
+        async def dsn() -> AsyncGenerator[str]:
+            yield "postgresql://localhost"
+
+        async def handler(value: str) -> None:
+            calls.append(value)
+
+        calls: MutableSequence[str] = []
+        await run_handler(handler, dependency_defs=[EffectDependencyDef(dsn)])
+
+        assert calls == ["postgresql://localhost"]
+
+    async def test_raises_dependency_not_found_error_when_parameter_narrows_builtin_id(self) -> None:
+        async def handler(request_id: RequestId) -> None:
+            pass
+
+        with pytest.raises(DependencyNotFoundError) as exc_info:
+            await run_handler(handler)
+
+        assert exc_info.value.args == (handler, "request_id", RequestId)
 
     def test_raises_dependency_not_found_error_when_handler_effect_does_not_match_factory_effect(self) -> None:
         async def service(effect: TestExternalReadEffect) -> AsyncGenerator[Service]:
@@ -579,8 +629,19 @@ class TestDependencyValidation:
                 effect_types=[TestInternalEffect],
             )
 
+    def test_raises_dependency_lifetime_error_when_message_dependency_depends_on_effect_id(self) -> None:
+        async def service(effect_id: EffectId) -> AsyncGenerator[Service]:
+            yield Service()
+
+        with pytest.raises(DependencyLifetimeError) as exc_info:
+            EffectDependencyContainer(
+                dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.MESSAGE)],
+            )
+
+        assert exc_info.value.args == (DependencyKey(name="", type=Service), EFFECT_ID_KEY)
+
     def test_raises_dependency_lifetime_error_when_application_dependency_depends_on_message(self) -> None:
-        async def service(message_context: MessageContext) -> AsyncGenerator[Service]:
+        async def service(message_id: MessageId) -> AsyncGenerator[Service]:
             yield Service()
 
         with pytest.raises(DependencyLifetimeError):
@@ -948,17 +1009,17 @@ class TestApplicationLifecycle:
 
 
 MESSAGE = TestCommand()
-MESSAGE_CONTEXT = MessageContext(message_id="test_message_id")
-EFFECT_CONTEXT = EffectContext(effect_id="test_effect_id")
+MESSAGE_ID = MessageId("test_message_id")
+EFFECT_ID = EffectId("test_effect_id")
 TRANSACTION_CONTEXT = TransactionContext(transaction=IMPLICIT_WRITE_TRANSACTION)
 
 
 def make_scopes(effect: Effect[Any], application_scope: Scope | None = None) -> Scopes:
     return {
         EffectDependencyLifetime.APPLICATION: application_scope or Scope({}),
-        EffectDependencyLifetime.MESSAGE: EffectDependencyContainer.make_message_scope(MESSAGE, MESSAGE_CONTEXT),
+        EffectDependencyLifetime.MESSAGE: EffectDependencyContainer.make_message_scope(MESSAGE, MESSAGE_ID),
         EffectDependencyLifetime.TRANSACTION: EffectDependencyContainer.make_transaction_scope(TRANSACTION_CONTEXT),
-        EffectDependencyLifetime.EFFECT: EffectDependencyContainer.make_effect_scope(effect, EFFECT_CONTEXT),
+        EffectDependencyLifetime.EFFECT: EffectDependencyContainer.make_effect_scope(effect, EFFECT_ID),
     }
 
 

@@ -9,7 +9,7 @@ from typing import Final
 from fidem._bundle import Bundle
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.environment import EffectDef, EffectMiddlewareDef, Environment
-from fidem.core.messages import Event, EventHandlerName, MessageId, MessageName
+from fidem.core.messages import Event, EventHandlerName, MessageName
 from fidem.core.outbox import (
     WRITE_OUTBOX_EFFECT_NAME,
     OutboxDelivery,
@@ -38,7 +38,7 @@ class OutboxStatus(Enum):
 class MemoryOutboxRow:
     """A delivery of an event to one of its handlers."""
 
-    message_id: MessageId
+    message_id: str
     event_name: MessageName
     event: Event
     handler: EventHandlerName
@@ -51,8 +51,8 @@ class _MemoryOutboxStore(OutboxStore[Event]):
     """Keeps the rows in memory, every row is known to the code because the same process writes it."""
 
     def __init__(self) -> None:
-        self._rows: MutableMapping[MessageId, MemoryOutboxRow] = {}
-        self._available_at: MutableMapping[MessageId, float] = {}
+        self._rows: MutableMapping[str, MemoryOutboxRow] = {}
+        self._available_at: MutableMapping[str, float] = {}
         """When each pending row is available, in the time of the event loop."""
         self._changed: AsyncioEvent = AsyncioEvent()
         self._drained: AsyncioEvent = AsyncioEvent()
@@ -85,7 +85,7 @@ class _MemoryOutboxStore(OutboxStore[Event]):
         limit: int,
         lease: timedelta,
         max_attempts: int,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[Event]]:
         now = get_running_loop().time()
         available = (
@@ -104,7 +104,7 @@ class _MemoryOutboxStore(OutboxStore[Event]):
         self,
         max_attempts: int,
         error: str,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[Event]]:
         exhausted = [
             message_id
@@ -148,12 +148,12 @@ class _MemoryOutboxStore(OutboxStore[Event]):
             max_wait = min(max_wait, timedelta(seconds=next_available - now))
         await wait_for_change(self._changed, max_wait)
 
-    def _available(self, now: float, running: Collection[MessageId]) -> Iterator[tuple[float, MessageId]]:
+    def _available(self, now: float, running: Collection[str]) -> Iterator[tuple[float, str]]:
         for message_id, available_at in self._available_at.items():
             if available_at <= now and message_id not in running:
                 yield available_at, message_id
 
-    def _delivery(self, message_id: MessageId) -> OutboxDelivery[Event]:
+    def _delivery(self, message_id: str) -> OutboxDelivery[Event]:
         row = self._rows[message_id]
         return OutboxDelivery(
             message_id=message_id,
@@ -167,12 +167,12 @@ class _MemoryOutboxStore(OutboxStore[Event]):
         row = self._rows[delivery.message_id]
         return row.status == OutboxStatus.PENDING and row.attempts == delivery.attempts
 
-    def _make_available(self, message_id: MessageId, available_at: float) -> None:
+    def _make_available(self, message_id: str, available_at: float) -> None:
         self._available_at[message_id] = available_at
         self._drained.clear()
         self._changed.set()
 
-    def _finish(self, message_id: MessageId, status: OutboxStatus) -> None:
+    def _finish(self, message_id: str, status: OutboxStatus) -> None:
         self._rows[message_id] = replace(self._rows[message_id], status=status)
         del self._available_at[message_id]
         if not self._available_at:

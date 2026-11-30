@@ -8,10 +8,10 @@ from typing import Any, Final, get_args, get_origin
 from fidem.core._functions import UnsupportedFunctionError, check_generator_function
 from fidem.core._validation import check_unique
 from fidem.core.errors import Error
-from fidem.core.messages import Message, MessageContext
+from fidem.core.messages import Message, MessageId
 
 __all__ = [
-    "MESSAGE_CONTEXT_KEY",
+    "MESSAGE_ID_KEY",
     "MESSAGE_KEY",
     "AmbiguousDependencyError",
     "BoundProvider",
@@ -51,7 +51,7 @@ class DependencyKey:
 
 
 MESSAGE_KEY: Final = DependencyKey(name="message", type=Message)
-MESSAGE_CONTEXT_KEY: Final = DependencyKey(name="message_context", type=MessageContext)
+MESSAGE_ID_KEY: Final = DependencyKey(name="message_id", type=MessageId)
 
 
 class UnsupportedParameterError(Error):
@@ -144,9 +144,9 @@ def make_key(
 
 def make_message_dependencies(
     message: Message[Any],
-    message_context: MessageContext,
+    message_id: MessageId,
 ) -> MutableMapping[DependencyKey, object]:
-    return {MESSAGE_KEY: message, MESSAGE_CONTEXT_KEY: message_context}
+    return {MESSAGE_KEY: message, MESSAGE_ID_KEY: message_id}
 
 
 @dataclass(slots=True, frozen=True)
@@ -175,7 +175,7 @@ def get_arguments(
 class Node:
     key: DependencyKey
     narrowable: bool = False
-    """The node matches its type and its subclasses but not its bases, the exact type is checked at runtime."""
+    """The node matches its type and its subclasses but not its bases, a parameter of a subclass is checked at runtime."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +209,7 @@ class DependencyGraph[ProviderT: Provider]:
         self._builtin_nodes: Collection[Node] = builtin_nodes
         self.providers: Final[Mapping[DependencyKey, ProviderT]] = self._make_key_to_provider(providers)
         index = self._make_index(subject_types, builtin_nodes)
+        self._check_no_shadowed_builtins(index)
         self.arguments: Final[Mapping[DependencyKey, Sequence[DependencyArgument]]] = {
             key: self._bind_parameters(key, provider.parameters, index) for key, provider in self.providers.items()
         }
@@ -229,6 +230,20 @@ class DependencyGraph[ProviderT: Provider]:
             duplicate_error_type=lambda keys: DuplicateDependencyError(keys[0]),
         )
         return {provider.key: provider for provider in providers}
+
+    def _check_no_shadowed_builtins(self, index: _Index) -> None:
+        """Rejects a provider that a parameter of its type or of a builtin type could take for the builtin.
+
+        Otherwise the parameter would get either of them by its name, and the provider could silently shadow the builtin.
+        """
+        for builtin in self._builtin_nodes:
+            for key in self.providers:
+                if self._match(key, builtin.key, index) or self._match(builtin.key, key, index):
+                    raise DuplicateDependencyError(key)
+
+    def _match(self, dependency: DependencyKey, parameter: DependencyKey, index: _Index) -> bool:
+        """Tells whether a parameter of the type of `parameter` could get `dependency`."""
+        return any(node.key == dependency for node in index.type_to_nodes.get(self._normalize_type(parameter.type), ()))
 
     def _make_index(self, subject_types: Collection[type], builtin_nodes: Collection[Node]) -> _Index:
         type_to_nodes: MutableMapping[object, MutableSequence[Node]] = defaultdict(list)

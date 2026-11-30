@@ -22,7 +22,7 @@ from types import TracebackType
 from typing import Any, ClassVar, Final, Self
 
 from fidem.core.di.core import (
-    MESSAGE_CONTEXT_KEY,
+    MESSAGE_ID_KEY,
     MESSAGE_KEY,
     DependencyArgument,
     DependencyGraph,
@@ -36,13 +36,13 @@ from fidem.core.di.core import (
     make_key,
     make_message_dependencies,
 )
-from fidem.core.effects import Effect, EffectContext
+from fidem.core.effects import Effect, EffectId
 from fidem.core.errors import Error
-from fidem.core.messages import Message, MessageContext
+from fidem.core.messages import Message, MessageId
 from fidem.core.transactions import TransactionContext
 
 __all__ = [
-    "EFFECT_CONTEXT_KEY",
+    "EFFECT_ID_KEY",
     "EFFECT_KEY",
     "TRANSACTION_CONTEXT_KEY",
     "DependencyFactory",
@@ -59,7 +59,7 @@ __all__ = [
 ]
 
 EFFECT_KEY: Final = DependencyKey(name="effect", type=Effect)
-EFFECT_CONTEXT_KEY: Final = DependencyKey(name="effect_context", type=EffectContext)
+EFFECT_ID_KEY: Final = DependencyKey(name="effect_id", type=EffectId)
 TRANSACTION_CONTEXT_KEY: Final = DependencyKey(name="transaction_context", type=TransactionContext)
 
 
@@ -314,9 +314,9 @@ class EffectDependencyContainer:
     # The message that yields an effect is unknown in advance, so its type is checked at runtime.
     _BUILTIN_NODES: ClassVar[Mapping[Node, EffectDependencyLifetime]] = {
         Node(key=MESSAGE_KEY, narrowable=True): EffectDependencyLifetime.MESSAGE,
-        Node(key=MESSAGE_CONTEXT_KEY): EffectDependencyLifetime.MESSAGE,
+        Node(key=MESSAGE_ID_KEY, narrowable=True): EffectDependencyLifetime.MESSAGE,
         Node(key=TRANSACTION_CONTEXT_KEY): EffectDependencyLifetime.TRANSACTION,
-        Node(key=EFFECT_CONTEXT_KEY): EffectDependencyLifetime.EFFECT,
+        Node(key=EFFECT_ID_KEY, narrowable=True): EffectDependencyLifetime.EFFECT,
     }
 
     def __init__(
@@ -409,16 +409,16 @@ class EffectDependencyContainer:
                 raise TransactionDependencyAccessError(argument.consumer, argument.key)
 
     @staticmethod
-    def make_message_scope(message: Message[Any], message_context: MessageContext) -> Scope:
-        return Scope(make_message_dependencies(message, message_context))
+    def make_message_scope(message: Message[Any], message_id: MessageId) -> Scope:
+        return Scope(make_message_dependencies(message, message_id))
 
     @staticmethod
     def make_transaction_scope(transaction_context: TransactionContext) -> Scope:
         return Scope({TRANSACTION_CONTEXT_KEY: transaction_context})
 
     @staticmethod
-    def make_effect_scope(effect: Effect[Any], effect_context: EffectContext) -> Scope:
-        return Scope({EFFECT_KEY: effect, EFFECT_CONTEXT_KEY: effect_context})
+    def make_effect_scope(effect: Effect[Any], effect_id: EffectId) -> Scope:
+        return Scope({EFFECT_KEY: effect, EFFECT_ID_KEY: effect_id})
 
     async def start(self) -> Scope:
         """Resolves application dependencies, each one as soon as its dependencies are resolved."""

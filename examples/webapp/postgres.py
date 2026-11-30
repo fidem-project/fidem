@@ -34,7 +34,7 @@ from examples.webapp.effects import (
     RecordTransferEffect,
 )
 from examples.webapp.settings import Settings
-from fidem import EffectContext, dependency, effect_handler
+from fidem import EffectId, dependency, effect_handler
 from fidem.ext.asyncpg import MigrationSection
 
 __all__ = [
@@ -102,8 +102,8 @@ async def pool(settings: Settings) -> AsyncGenerator[Pool]:
 # The id of the user comes from the id of the effect, so a retry finds the user its first attempt created
 # and tells it apart from a taken email.
 @effect_handler
-async def handle_create_user(connection: Connection, effect: CreateUserEffect, context: EffectContext) -> User:
-    user_id = uuid5(_USER_ID_NAMESPACE, context.effect_id)
+async def handle_create_user(connection: Connection, effect: CreateUserEffect, effect_id: EffectId) -> User:
+    user_id = uuid5(_USER_ID_NAMESPACE, effect_id)
     await connection.execute(
         "INSERT INTO webapp.users (id, email, password_digest, password_salt, balance)"
         " VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
@@ -178,19 +178,19 @@ async def handle_delete_session(connection: Connection, effect: DeleteSessionEff
 async def handle_record_transfer(
     connection: Connection,
     effect: RecordTransferEffect,
-    context: EffectContext,
+    effect_id: EffectId,
 ) -> Transfer:
     recorded_id = await connection.fetchval(
         "INSERT INTO webapp.transfers (id, sender_id, recipient_id, amount, created_at)"
         " VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id",
-        context.effect_id,
+        effect_id,
         effect.sender.id,
         effect.recipient.id,
         effect.amount,
         effect.created_at,
     )
     if recorded_id is None:
-        [row] = await connection.fetch("SELECT * FROM webapp.transfer_details WHERE id = $1", context.effect_id)
+        [row] = await connection.fetch("SELECT * FROM webapp.transfer_details WHERE id = $1", effect_id)
         return _transfer(row)
     await _move_money(connection, effect)
     return Transfer(
@@ -244,10 +244,10 @@ def _transfer(row: Record) -> Transfer:
 
 # ── Activity ──────────────────────────────────────────────
 @effect_handler
-async def handle_record_activity(connection: Connection, effect: RecordActivityEffect, context: EffectContext) -> None:
+async def handle_record_activity(connection: Connection, effect: RecordActivityEffect, effect_id: EffectId) -> None:
     await connection.execute(
         "INSERT INTO webapp.activity (id, user_id, text, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
-        context.effect_id,
+        effect_id,
         effect.user_id,
         effect.activity.text,
         effect.activity.created_at,

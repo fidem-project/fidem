@@ -7,9 +7,9 @@ import pytest
 
 from fidem.core.di.core import DependencyNotFoundError
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
-from fidem.core.effects import Effect, EffectContext
+from fidem.core.effects import Effect, EffectId
 from fidem.core.environment import EffectDef, EnvironmentImpl
-from fidem.core.messages import Command, MessageContext
+from fidem.core.messages import Command, MessageId
 from fidem.core.operation_engine.instructions import ExecutionPlan
 from fidem.core.testing import YieldStep
 from tests.effects import TestInternalEffect
@@ -21,20 +21,20 @@ from tests.unit.environment.helpers import Resource, make_instruction, make_oper
 @dataclass(frozen=True, slots=True)
 class BuiltinDependencies:
     message: TestCommand
-    message_context: MessageContext
+    message_id: MessageId
     effect: Effect[Any]
-    effect_context: EffectContext
+    effect_id: EffectId
 
 
 class TestEffectHandlerDependencies:
     async def test_passes_builtin_dependencies_into_effect_handler(self) -> None:
         async def handler(
             message: TestCommand,
-            message_context: MessageContext,
+            message_id: MessageId,
             effect: TestInternalEffect,
-            effect_context: EffectContext,
+            effect_id: EffectId,
         ) -> None:
-            calls.append(BuiltinDependencies(message, message_context, effect, effect_context))
+            calls.append(BuiltinDependencies(message, message_id, effect, effect_id))
 
         calls: MutableSequence[BuiltinDependencies] = []
         command = TestCommand()
@@ -50,17 +50,17 @@ class TestEffectHandlerDependencies:
         assert calls == [
             BuiltinDependencies(
                 message=command,
-                message_context=MessageContext(message_id="test_message_id"),
+                message_id=MessageId("test_message_id"),
                 effect=instruction.call.effect,
-                effect_context=instruction.call.effect_context,
+                effect_id=instruction.call.effect_id,
             )
         ]
 
     async def test_resolves_message_dependency_once_per_message_and_closes_it_after_message(self) -> None:
-        async def resource(message_context: MessageContext) -> AsyncGenerator[Resource]:
-            events.append(f"start {message_context.message_id}")
+        async def resource(message_id: MessageId) -> AsyncGenerator[Resource]:
+            events.append(f"start {message_id}")
             yield Resource()
-            events.append(f"stop {message_context.message_id}")
+            events.append(f"stop {message_id}")
 
         async def handler(resource: Resource) -> None:
             resources.append(resource)

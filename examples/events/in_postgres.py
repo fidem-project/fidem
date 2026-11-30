@@ -27,7 +27,7 @@ from examples.events.common import (
     SaveUserEffect,
     register_and_report,
 )
-from fidem import EffectContext, Fidem, dependency, effect_handler, instance
+from fidem import EffectId, Fidem, dependency, effect_handler, instance
 from fidem.ext.asyncpg import (
     OUTBOX_SECTION,
     AsyncpgDatabase,
@@ -65,10 +65,10 @@ async def handle_save_user(connection: Connection, effect: SaveUserEffect) -> No
 
 
 @effect_handler
-async def handle_record_activity(connection: Connection, effect: RecordActivityEffect, context: EffectContext) -> None:
+async def handle_record_activity(connection: Connection, effect: RecordActivityEffect, effect_id: EffectId) -> None:
     recorded_id = await connection.fetchval(
         "INSERT INTO activity (id, user_id, action) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING RETURNING id",
-        context.effect_id,
+        effect_id,
         effect.user_id,
         effect.action,
     )

@@ -2,9 +2,9 @@ from collections.abc import Callable, Collection, MutableSequence, Sequence
 from typing import Any
 from unittest.mock import ANY
 
-from fidem.core.effects import Effect, EffectContext, Effectful
+from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef, GuardInputDef
-from fidem.core.messages import Message, MessageContext, StagedHandler
+from fidem.core.messages import Message, MessageId, StagedHandler
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     EventDef,
@@ -98,7 +98,7 @@ def handle_with_three_effects() -> Effectful[
 
 
 def collect_effect_ids(execution_plan: ExecutionPlan[Any]) -> Sequence[str]:
-    return [instruction.call.effect_context.effect_id for instruction in collect_effects(execution_plan)]
+    return [instruction.call.effect_id for instruction in collect_effects(execution_plan)]
 
 
 def run_plan(
@@ -143,12 +143,12 @@ def assert_runs_in_transaction(
 
 def make_expected_instruction(effect: HandledEffect[Any], message: Message[Any]) -> CallEffectHandlerInstruction[Any]:
     effect_call = EffectCall(
-        message_context=MessageContext(message_id="test_message_id"),
+        message_id=MessageId("test_message_id"),
         message=message,
-        effect_context=EffectContext(effect_id=ANY),
+        effect_id=ANY,
         effect=effect,
     )
     return CallEffectHandlerInstruction(call=effect_call)
 
 
-MESSAGE_CONTEXT = MessageContext(message_id="test_message_id")
+MESSAGE_ID = MessageId("test_message_id")

@@ -19,7 +19,7 @@ from examples.events.common import (
     SaveUserEffect,
     register_and_report,
 )
-from fidem import EffectContext, Fidem, effect_handler
+from fidem import EffectId, Fidem, effect_handler
 from fidem.ext.memory import MemoryOutbox
 
 USERS: MutableMapping[str, str] = {}
@@ -32,9 +32,9 @@ async def handle_save_user(effect: SaveUserEffect) -> None:
 
 
 @effect_handler
-async def handle_record_activity(effect: RecordActivityEffect, context: EffectContext) -> None:
-    if context.effect_id not in ACTIVITY:
-        ACTIVITY[context.effect_id] = (effect.user_id, effect.action)
+async def handle_record_activity(effect: RecordActivityEffect, effect_id: EffectId) -> None:
+    if effect_id not in ACTIVITY:
+        ACTIVITY[effect_id] = (effect.user_id, effect.action)
         print(f"recorded {effect.action} of {effect.user_id}")
 
 

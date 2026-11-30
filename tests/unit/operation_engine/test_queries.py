@@ -5,7 +5,7 @@ import pytest
 
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageContext, QueryEffect, QueryEffectful
+from fidem.core.messages import MessageId, QueryEffect, QueryEffectful
 from fidem.core.operation_engine.definitions import MessageMiddlewareDef, MessageMiddlewareEffectful, Proceed, QueryDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.errors import DuplicateQueryDefError, MessageNotDefinedError, UnsupportedEffectError
@@ -16,7 +16,7 @@ from tests.messages import TestCommand, TestEvent, TestQuery
 from tests.stubs import run
 from tests.transactions import write_transaction
 from tests.unit.operation_engine.helpers import (
-    MESSAGE_CONTEXT,
+    MESSAGE_ID,
     Service,
     make_expected_instruction,
     make_query_engine,
@@ -30,28 +30,28 @@ def handle_query() -> QueryEffectful[str]:
 
 
 class TestExecuteQuery:
-    def test_passes_query_message_context_and_guard_values_into_handler_and_returns_its_result(self) -> None:
+    def test_passes_query_message_id_and_guard_values_into_handler_and_returns_its_result(self) -> None:
         def service() -> Effectful[Service, QueryEffect]:
             yield from ()
             return Service()
 
-        def handler(context: MessageContext, query: TestQuery, service: Service) -> QueryEffectful[str]:
-            calls.append((context, query, service))
+        def handler(message_id: MessageId, query: TestQuery, service: Service) -> QueryEffectful[str]:
+            calls.append((message_id, query, service))
             effect_result = yield from read
             return f"query_result {effect_result}"
 
-        calls: MutableSequence[tuple[MessageContext, TestQuery, Service]] = []
+        calls: MutableSequence[tuple[MessageId, TestQuery, Service]] = []
         read = TestExternalReadEffect()
         query = TestQuery()
         engine = make_query_engine(handler, guard_defs=[GuardDef(service)])
 
         assert_generator(
-            generator=engine.handle(query, MESSAGE_CONTEXT),
+            generator=engine.handle(query, MESSAGE_ID),
             steps=[YieldStep(make_expected_instruction(read, query), "effect_result")],
             return_value="query_result effect_result",
         )
         assert len(calls) == 1
-        assert calls[0][:2] == (MESSAGE_CONTEXT, query)
+        assert calls[0][:2] == (MESSAGE_ID, query)
 
     @pytest.mark.parametrize(
         argnames="effect",
@@ -75,7 +75,7 @@ class TestExecuteQuery:
         engine = make_query_engine(handler)
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
-            run_plan(engine.handle(TestQuery(), MESSAGE_CONTEXT))
+            run_plan(engine.handle(TestQuery(), MESSAGE_ID))
 
         assert exc_info.value.args == (effect,)
 
@@ -104,7 +104,7 @@ class TestExecuteQuery:
             query_middleware_defs=query_middleware_defs,
         )
 
-        assert run(engine.handle(TestQuery(), MESSAGE_CONTEXT)) == expected_result
+        assert run(engine.handle(TestQuery(), MESSAGE_ID)) == expected_result
 
     def test_lets_middleware_yield_write_effects(self) -> None:
         def middleware() -> MessageMiddlewareEffectful[object]:
@@ -121,7 +121,7 @@ class TestExecuteQuery:
         engine = make_query_engine(handler, middleware_defs=[MessageMiddlewareDef("cache", middleware)])
 
         result = run_plan(
-            execution_plan=engine.handle(TestQuery(), MESSAGE_CONTEXT),
+            execution_plan=engine.handle(TestQuery(), MESSAGE_ID),
             call_effect_handler=lambda instruction: effect_types.append(type(instruction.call.effect)),
         )
 
@@ -135,7 +135,7 @@ class TestExecuteQuery:
         engine = make_query_engine(handle_query)
 
         with pytest.raises(MessageNotDefinedError) as exc_info:
-            engine.handle(OtherQuery(), MESSAGE_CONTEXT).send(None)
+            engine.handle(OtherQuery(), MESSAGE_ID).send(None)
 
         assert exc_info.value.args == (OtherQuery,)
 

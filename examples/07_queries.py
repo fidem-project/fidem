@@ -21,7 +21,7 @@ from fidem import (
     Command,
     DatabaseReadEffect,
     DatabaseWriteEffect,
-    EffectContext,
+    EffectId,
     Fidem,
     Query,
     QueryEffectful,
@@ -122,12 +122,12 @@ async def handle_list_transfers(connection: Connection, effect: ListTransfersEff
 
 # A retried command repeats the effect with the same id, so the balances change only with the first record.
 @effect_handler
-async def handle_record_transfer(connection: Connection, effect: RecordTransferEffect, context: EffectContext) -> None:
+async def handle_record_transfer(connection: Connection, effect: RecordTransferEffect, effect_id: EffectId) -> None:
     transfer = effect.transfer
     recorded_id = await connection.fetchval(
         "INSERT INTO transfers (id, source_id, target_id, amount) VALUES ($1, $2, $3, $4)"
         " ON CONFLICT (id) DO NOTHING RETURNING id",
-        context.effect_id,
+        effect_id,
         transfer.source_id,
         transfer.target_id,
         transfer.amount,
