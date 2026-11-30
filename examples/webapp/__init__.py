@@ -19,7 +19,8 @@ Another server is set with `DATABASE_URL`. Try the API in the browser at http://
         -d '{"email": "bob@example.com", "password": "bob-secret"}'
     curl -X POST localhost:8000/sessions -H 'Content-Type: application/json' \\
         -d '{"email": "alice@example.com", "password": "alice-secret"}'
-    curl -X POST localhost:8000/transfers -H 'Authorization: Bearer <token>' -H 'Idempotency-Key: 1' \\
-        -H 'Content-Type: application/json' -d '{"recipient_email": "bob@example.com", "amount": "30"}'
+    curl -X POST localhost:8000/transfers -H 'Authorization: Bearer <token>' \\
+        -H 'Idempotency-Key: 3f2a7c1e-8b4d-4e6f-9a0b-5c1d2e3f4a5b' -H 'Content-Type: application/json' \\
+        -d '{"recipient_email": "bob@example.com", "amount": "30"}'
     curl localhost:8000/activity -H 'Authorization: Bearer <token>'
 """

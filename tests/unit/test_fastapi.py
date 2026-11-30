@@ -1,12 +1,12 @@
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated, Final
 
 import pytest
-from fastapi import APIRouter, Depends, FastAPI, Form, UploadFile
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 
 from fidem import (
     Command,
@@ -97,8 +97,6 @@ async def post_greeting(handle: HandleDep) -> str:
 
 
 @router.post("/memories")
-@router.put("/memories")
-@router.post("/notes")
 async def post_memory(command: RememberCommand, handle: HandleDep) -> str:
     return await handle(command)
 
@@ -106,23 +104,6 @@ async def post_memory(command: RememberCommand, handle: HandleDep) -> str:
 @router.post("/custom-header-memories")
 async def post_custom_header_memory(command: RememberCommand, handle: CustomHeaderHandleDep) -> str:
     return await handle(command)
-
-
-@router.post("/form-memories")
-async def post_form_memory(text: Annotated[str, Form()], handle: HandleDep) -> str:
-    return await handle(RememberCommand(text))
-
-
-@dataclass(frozen=True, slots=True)
-class Upload:
-    message_id: str
-    content: str
-
-
-@router.post("/uploads")
-async def post_upload(file: UploadFile, handle: HandleDep) -> Upload:
-    message_id = await handle(RememberCommand("upload"))
-    return Upload(message_id=message_id, content=(await file.read()).decode())
 
 
 @router.get("/ping")
@@ -148,28 +129,16 @@ async def client() -> AsyncIterator[AsyncClient]:
         yield client
 
 
-KEY: Final = {"Idempotency-Key": "1"}
+KEY: Final = "0b9c4e1a-5f2d-4c8e-9a7b-3d6f1e2c8a40"
 
 
-@dataclass(frozen=True, slots=True)
-class MemoryRequest:
-    method: str = "POST"
-    path: str = "/memories"
-    text: str = "milk"
-    headers: Mapping[str, str] = field(default_factory=dict)
-    form: bool = False
+async def post_memory_with(client: AsyncClient, path: str, headers: Mapping[str, str]) -> Response:
+    return await client.post(path, json={"text": "milk"}, headers=headers)
 
 
-async def remember_with(client: AsyncClient, request: MemoryRequest) -> str:
+async def message_id_of(client: AsyncClient, path: str = "/memories", headers: Mapping[str, str] | None = None) -> str:
     """Returns the message id of the operation that the request ran."""
-    body = {"text": request.text}
-    response = await client.request(
-        request.method,
-        request.path,
-        data=body if request.form else None,
-        json=None if request.form else body,
-        headers=request.headers,
-    )
+    response = await post_memory_with(client, path, headers or {})
     assert response.status_code == HTTPStatus.OK, response.text
     return response.json()
 
@@ -208,89 +177,24 @@ class TestInputs:
 
 class TestMessageId:
     @pytest.mark.parametrize(
-        "memory_request",
+        ("path", "header"),
         [
-            pytest.param(MemoryRequest(headers=KEY), id="default header"),
-            pytest.param(
-                MemoryRequest(path="/custom-header-memories", headers={"X-Request-Id": "1"}),
-                id="custom header",
-            ),
-            pytest.param(MemoryRequest(path="/form-memories", headers=KEY, form=True), id="form"),
+            pytest.param("/memories", "Idempotency-Key", id="default header"),
+            pytest.param("/custom-header-memories", "X-Request-Id", id="custom header"),
         ],
     )
-    async def test_retry_with_the_same_key_gets_the_same_message_id(
-        self,
-        client: AsyncClient,
-        memory_request: MemoryRequest,
-    ) -> None:
-        first = await remember_with(client, memory_request)
-        retry = await remember_with(client, memory_request)
+    async def test_key_is_the_message_id(self, client: AsyncClient, path: str, header: str) -> None:
+        message_id = await message_id_of(client, path, {header: KEY})
 
-        assert retry == first
-
-    @pytest.mark.parametrize(
-        "other",
-        [
-            pytest.param(MemoryRequest(method="PUT", headers=KEY), id="another method"),
-            pytest.param(MemoryRequest(path="/notes", headers=KEY), id="another path"),
-            pytest.param(MemoryRequest(path="/memories?list=home", headers=KEY), id="another query"),
-            pytest.param(MemoryRequest(headers={**KEY, "Authorization": "Bearer bob"}), id="another authorization"),
-            pytest.param(MemoryRequest(headers={"Idempotency-Key": "2"}), id="another key"),
-            pytest.param(MemoryRequest(text="bread", headers=KEY), id="another body"),
-        ],
-    )
-    async def test_another_request_with_a_key_gets_another_message_id(
-        self,
-        client: AsyncClient,
-        other: MemoryRequest,
-    ) -> None:
-        first = await remember_with(client, MemoryRequest(headers=KEY))
-
-        assert await remember_with(client, other) != first
+        assert message_id == KEY
 
     async def test_requests_without_a_key_get_random_message_ids(self, client: AsyncClient) -> None:
-        first = await remember_with(client, MemoryRequest())
-        second = await remember_with(client, MemoryRequest())
+        first = await message_id_of(client)
+        second = await message_id_of(client)
 
         assert second != first
 
-    async def test_another_form_gets_another_message_id(self, client: AsyncClient) -> None:
-        form = MemoryRequest(path="/form-memories", headers=KEY, form=True)
+    async def test_empty_key_is_rejected(self, client: AsyncClient) -> None:
+        response = await post_memory_with(client, "/memories", {"Idempotency-Key": ""})
 
-        first = await remember_with(client, form)
-        other = await remember_with(client, replace(form, text="bread"))
-
-        assert other != first
-
-    async def test_retried_upload_gets_the_same_message_id_and_the_whole_file(self, client: AsyncClient) -> None:
-        files = {"file": ("list.txt", b"milk")}
-
-        first = await upload_with(client, files)
-        retry = await upload_with(client, files)
-
-        assert retry == first
-        assert retry.content == "milk"
-
-    @pytest.mark.parametrize(
-        "other_file",
-        [
-            pytest.param(("list.txt", b"bread"), id="another content"),
-            pytest.param(("other.txt", b"milk"), id="another name"),
-        ],
-    )
-    async def test_another_file_gets_another_message_id(
-        self,
-        client: AsyncClient,
-        other_file: tuple[str, bytes],
-    ) -> None:
-        first = await upload_with(client, {"file": ("list.txt", b"milk")})
-
-        other = await upload_with(client, {"file": other_file})
-
-        assert other.message_id != first.message_id
-
-
-async def upload_with(client: AsyncClient, files: Mapping[str, tuple[str, bytes]]) -> Upload:
-    response = await client.post("/uploads", files=files, headers=KEY)
-    assert response.status_code == HTTPStatus.OK, response.text
-    return Upload(**response.json())
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
