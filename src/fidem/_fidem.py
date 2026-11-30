@@ -1,5 +1,7 @@
+from asyncio import CancelledError, current_task, get_running_loop
 from collections.abc import Collection, Iterable, MutableMapping, MutableSequence, Sequence
 from dataclasses import dataclass, field, replace
+from logging import getLogger
 from types import ModuleType, TracebackType
 from typing import Any, Final, Self
 
@@ -12,7 +14,8 @@ from fidem._decorators import (
     message_middleware_defs,
 )
 from fidem._discovery import discover
-from fidem.core.di.effects import EffectDependencyDef
+from fidem._signals import StopSignals
+from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.environment import EffectDef, EnvironmentImpl
 from fidem.core.guards import GuardDef, GuardInputDef
 from fidem.core.messages import Command, MessageId, Query
@@ -31,6 +34,8 @@ from fidem.errors import UnsupportedDefinitionError
 __all__ = [
     "Fidem",
 ]
+
+_logger = getLogger("fidem")
 
 
 class Fidem:
@@ -54,6 +59,7 @@ class Fidem:
         collected.add_all(_unique(flatten([*definitions, *discover(modules)])))
         if stdlib:
             collected.add_all(STDLIB_EFFECT_DEFS)
+        self._summary: Final = collected.summary()
         self._environment: Final = EnvironmentImpl(
             operation_engine=OperationEngineImpl(
                 command_defs=collected.command_defs,
@@ -69,6 +75,7 @@ class Fidem:
 
     async def __aenter__(self) -> Self:
         await self._environment.__aenter__()
+        _logger.info("fidem started: %s", self._summary)
         return self
 
     async def __aexit__(
@@ -78,6 +85,27 @@ class Fidem:
         traceback: TracebackType | None,
     ) -> None:
         await self._environment.__aexit__(exc_type, exc, traceback)
+        _logger.info("fidem stopped")
+
+    async def serve(self) -> None:
+        """Runs `fidem` until SIGINT or SIGTERM, then stops it and returns, a second signal cancels the stop.
+
+        It enters `fidem` itself and sets the handlers of the signals, so it runs in the main thread. The previous
+        handlers come back on exit. A cancellation from outside is raised as usual.
+        """
+        task = current_task()
+        if task is None:
+            raise RuntimeError("serve() runs in an asyncio task")
+        with StopSignals(task) as signals:
+            try:
+                async with self:
+                    _logger.info("Waiting for SIGINT or SIGTERM")
+                    await get_running_loop().create_future()
+            except CancelledError:
+                for _ in range(signals.received):
+                    task.uncancel()
+                if task.cancelling():
+                    raise
 
     async def handle[ResultT](
         self,
@@ -103,6 +131,18 @@ class _Definitions:
     guard_defs: MutableSequence[GuardDef[Any] | GuardInputDef[Any]] = field(default_factory=list)
     effect_defs: MutableSequence[EffectDef[Any]] = field(default_factory=list)
     dependency_defs: MutableSequence[EffectDependencyDef[Any]] = field(default_factory=list)
+
+    def summary(self) -> str:
+        event_handlers = sum(len(event_def.handler_defs) for event_def in self.type_to_event_def.values())
+        services = [
+            dependency_def
+            for dependency_def in self.dependency_defs
+            if dependency_def.lifetime is EffectDependencyLifetime.SERVICE
+        ]
+        return (
+            f"{len(self.command_defs)} commands, {len(self.query_defs)} queries, "
+            f"{event_handlers} event handlers, {len(services)} services"
+        )
 
     def add_all(self, definitions: Iterable[object]) -> None:
         for definition in definitions:
