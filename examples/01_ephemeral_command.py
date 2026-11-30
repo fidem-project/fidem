@@ -5,9 +5,8 @@ from fidem import (
     Command,
     DatabaseReadEffect,
     DatabaseWriteEffect,
-    EffectContext,
+    EffectId,
     Fidem,
-    MessageContext,
     StagedEffectful,
     command,
     command_handler,
@@ -86,26 +85,26 @@ class DebitUserEffect(DatabaseWriteEffect[User]):
 
 # ── Dummy effect handlers ─────────────────────────────────
 @effect_handler
-async def handle_get_user(ctx: EffectContext, effect: GetUserEffect) -> User:
-    print(f"[DB] {ctx.effect_id}: fetching user {effect.user_id}")
+async def handle_get_user(effect_id: EffectId, effect: GetUserEffect) -> User:
+    print(f"[DB] {effect_id}: fetching user {effect.user_id}")
     return User(id=effect.user_id, name="Alice", balance=150.0)
 
 
 @effect_handler
-async def handle_check_stock(ctx: EffectContext, effect: CheckStockEffect) -> Product:
-    print(f"[DB] {ctx.effect_id}: checking stock for product {effect.product_id}")
+async def handle_check_stock(effect_id: EffectId, effect: CheckStockEffect) -> Product:
+    print(f"[DB] {effect_id}: checking stock for product {effect.product_id}")
     return Product(id=effect.product_id, name="Awesome Gadget", stock=10, price=49.99)
 
 
 @effect_handler
-async def handle_reserve_stock(ctx: EffectContext, effect: ReserveStockEffect) -> Reservation:
-    print(f"[DB] {ctx.effect_id}: reserving {effect.quantity} units of {effect.product_id}")
+async def handle_reserve_stock(effect_id: EffectId, effect: ReserveStockEffect) -> Reservation:
+    print(f"[DB] {effect_id}: reserving {effect.quantity} units of {effect.product_id}")
     return Reservation(reservation_id="res-001", product_id=effect.product_id, quantity=effect.quantity)
 
 
 @effect_handler
-async def handle_create_order(ctx: EffectContext, effect: CreateOrderEffect) -> Order:
-    print(f"[DB] {ctx.effect_id}: inserting order for user {effect.user_id}")
+async def handle_create_order(effect_id: EffectId, effect: CreateOrderEffect) -> Order:
+    print(f"[DB] {effect_id}: inserting order for user {effect.user_id}")
     return Order(
         id="order-123",
         user_id=effect.user_id,
@@ -116,8 +115,8 @@ async def handle_create_order(ctx: EffectContext, effect: CreateOrderEffect) -> 
 
 
 @effect_handler
-async def handle_debit_user(ctx: EffectContext, effect: DebitUserEffect) -> User:
-    print(f"[DB] {ctx.effect_id}: debiting {effect.amount} from user {effect.user_id}")
+async def handle_debit_user(effect_id: EffectId, effect: DebitUserEffect) -> User:
+    print(f"[DB] {effect_id}: debiting {effect.amount} from user {effect.user_id}")
     return User(id=effect.user_id, name="Alice", balance=150.0 - effect.amount)
 
 
@@ -131,7 +130,7 @@ class PlaceOrderCommand(Command[Order]):
 
 
 @command_handler
-def place_order_handler(ctx: MessageContext, cmd: PlaceOrderCommand) -> StagedEffectful[Order]:
+def place_order_handler(cmd: PlaceOrderCommand) -> StagedEffectful[Order]:
     user = yield from GetUserEffect(cmd.user_id)
     product = yield from CheckStockEffect(cmd.product_id)
 

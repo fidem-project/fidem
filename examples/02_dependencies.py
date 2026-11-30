@@ -9,10 +9,10 @@ from fidem import (
     DatabaseReadEffect,
     DatabaseWriteEffect,
     Effect,
-    EffectContext,
     EffectDependencyLifetime,
+    EffectId,
     Fidem,
-    MessageContext,
+    MessageId,
     StagedEffectful,
     command,
     command_handler,
@@ -111,8 +111,8 @@ async def replica(settings: Settings) -> AsyncGenerator[Database]:
 
 # The log lives while the message is handled.
 @dependency(lifetime=EffectDependencyLifetime.MESSAGE)
-async def message_log(message_context: MessageContext) -> AsyncGenerator[MessageLog]:
-    log = MessageLog(f"[message {message_context.message_id}]")
+async def message_log(message_id: MessageId) -> AsyncGenerator[MessageLog]:
+    log = MessageLog(f"[message {message_id}]")
     log.write("start")
     try:
         yield log
@@ -136,8 +136,8 @@ async def transaction(primary: Database, log: MessageLog) -> AsyncGenerator[Tran
 
 # A factory may depend on the effect through any of its base classes.
 @dependency(lifetime=EffectDependencyLifetime.EFFECT)
-async def effect_log(effect: Effect[Any], effect_context: EffectContext) -> AsyncGenerator[EffectLog]:
-    yield EffectLog(f"[effect {type(effect).__name__} {effect_context.effect_id[:8]}]")
+async def effect_log(effect: Effect[Any], effect_id: EffectId) -> AsyncGenerator[EffectLog]:
+    yield EffectLog(f"[effect {type(effect).__name__} {effect_id[:8]}]")
 
 
 # ── Effects ───────────────────────────────────────────────
@@ -179,7 +179,7 @@ class RenameUserCommand(Command[User]):
 
 
 @command_handler
-def rename_user(context: MessageContext, command: RenameUserCommand) -> StagedEffectful[User]:
+def rename_user(command: RenameUserCommand) -> StagedEffectful[User]:
     user = yield from GetUserEffect(command.user_id)
     return (yield from SaveUserEffect(replace(user, name=command.name)))
 

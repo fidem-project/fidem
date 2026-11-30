@@ -23,7 +23,7 @@ class OutboxEvent:
     handlers: Sequence[EventHandlerName]
     event: Event
 
-    def handler_message_id(self, handler: EventHandlerName) -> MessageId:
+    def handler_message_id(self, handler: EventHandlerName) -> str:
         """The message id of the operation of the handler, which also identifies the delivery."""
         return f"{self.event_id}:{handler}"
 

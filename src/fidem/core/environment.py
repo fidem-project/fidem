@@ -20,7 +20,7 @@ from fidem.core.di.effects import (
 )
 from fidem.core.effects import DatabaseEffect, Effect, EffectName, EffectVersion
 from fidem.core.errors import Error
-from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageContext, MessageId, Query
+from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
@@ -79,13 +79,16 @@ class Environment(AbstractAsyncContextManager["Environment", None], ABC):
         self,
         message: Command[ResultT] | Query[ResultT],
         *inputs: object,
-        message_id: MessageId | None = None,
+        message_id: str | None = None,
     ) -> ResultT:
-        """Runs the operation of the command or the query and returns its result, the guards get the inputs."""
+        """Runs the operation of the command or the query and returns its result, the guards get the inputs.
+
+        Without `message_id` the operation gets a random one.
+        """
         raise NotImplementedError
 
     @abstractmethod
-    async def deliver(self, event: Event, handler: EventHandlerName, message_id: MessageId) -> None:
+    async def deliver(self, event: Event, handler: EventHandlerName, message_id: str) -> None:
         """Runs the operation of one handler of the event, the message id identifies the delivery."""
         raise NotImplementedError
 
@@ -209,43 +212,39 @@ class EnvironmentImpl(Environment):
         self,
         message: Command[ResultT] | Query[ResultT],
         *inputs: object,
-        message_id: MessageId | None = None,
+        message_id: str | None = None,
     ) -> ResultT:
-        message_context = self._make_message_context(message_id)
+        resolved_message_id = MessageId(uuid4().hex if message_id is None else message_id)
         return await self._run_message(
             message=message,
-            message_context=message_context,
+            message_id=resolved_message_id,
             execution_plan=self._operation_engine.handle(
                 message=message,
-                message_context=message_context,
+                message_id=resolved_message_id,
                 inputs=inputs,
             ),
         )
 
-    @staticmethod
-    def _make_message_context(message_id: MessageId | None) -> MessageContext:
-        return MessageContext(message_id=uuid4().hex if message_id is None else message_id)
-
-    async def deliver(self, event: Event, handler: EventHandlerName, message_id: MessageId) -> None:
-        message_context = MessageContext(message_id=message_id)
+    async def deliver(self, event: Event, handler: EventHandlerName, message_id: str) -> None:
+        delivery_message_id = MessageId(message_id)
         await self._run_message(
             message=event,
-            message_context=message_context,
+            message_id=delivery_message_id,
             execution_plan=self._operation_engine.deliver(
                 event=event,
                 handler=handler,
-                message_context=message_context,
+                message_id=delivery_message_id,
             ),
         )
 
     async def _run_message[ResultT](
         self,
         message: Message[ResultT],
-        message_context: MessageContext,
+        message_id: MessageId,
         execution_plan: ExecutionPlan[ResultT],
     ) -> ResultT:
         application_scope = self._get_application_scope()
-        async with self._dependency_container.make_message_scope(message, message_context) as message_scope:
+        async with self._dependency_container.make_message_scope(message, message_id) as message_scope:
             scopes = {
                 EffectDependencyLifetime.APPLICATION: application_scope,
                 EffectDependencyLifetime.MESSAGE: message_scope,
@@ -325,7 +324,7 @@ class EnvironmentImpl(Environment):
         scopes: Scopes,
         transaction_scope: Scope | None,
     ) -> object:
-        effect_scope = self._dependency_container.make_effect_scope(effect_call.effect, effect_call.effect_context)
+        effect_scope = self._dependency_container.make_effect_scope(effect_call.effect, effect_call.effect_id)
         async with effect_scope:
             effect_scopes = {
                 **scopes,

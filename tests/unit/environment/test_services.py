@@ -5,7 +5,7 @@ import pytest
 from fidem.core.di.core import DependencyKey
 from fidem.core.di.effects import DependencyLifetimeError, EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.environment import EffectDef, Environment, EnvironmentImpl, EnvironmentNotStartedError
-from fidem.core.messages import MessageContext
+from fidem.core.messages import MessageId
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.testing import YieldStep
 from tests.effects import TestInternalEffect
@@ -242,11 +242,11 @@ class TestServiceAccess:
 
 class TestDeliver:
     async def test_runs_delivery_plan_of_engine_with_message_id_of_delivery(self) -> None:
-        async def handler(message_context: MessageContext, effect: TestInternalEffect) -> str:
-            message_contexts.append(message_context)
+        async def handler(message_id: MessageId, effect: TestInternalEffect) -> str:
+            message_ids.append(message_id)
             return "effect_result"
 
-        message_contexts: MutableSequence[MessageContext] = []
+        message_ids: MutableSequence[MessageId] = []
         event = TestEvent()
         operation_engine = make_operation_engine_mock(
             deliver_plan=GeneratorFunctionStub(steps=[YieldStep(make_instruction(), "effect_result")])
@@ -262,9 +262,10 @@ class TestDeliver:
         operation_engine.deliver.assert_called_once_with(
             event=event,
             handler="handler",
-            message_context=MessageContext(message_id="event:handler"),
+            message_id=MessageId("event:handler"),
         )
-        assert message_contexts == [MessageContext(message_id="event:handler")]
+        assert message_ids == [MessageId("event:handler")]
+        assert type(message_ids[0]) is MessageId
 
     def test_exposes_event_defs_of_engine(self) -> None:
         event_defs = [EventDef("test", TestEvent)]

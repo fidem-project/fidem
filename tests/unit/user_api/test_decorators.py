@@ -8,14 +8,14 @@ from fidem import (
     AtomicEffectful,
     Command,
     DatabaseWriteEffect,
-    EffectContext,
     EffectDependencyLifetime,
     Effectful,
+    EffectId,
     Event,
     ExecutionMode,
     ExternalWriteEffect,
     InternalEffect,
-    MessageContext,
+    MessageId,
     MessageMiddlewareEffectful,
     Proceed,
     Query,
@@ -297,13 +297,13 @@ class TestPlainCommandHandler:
 
     def test_keeps_signature_of_plain_function_for_dependency_injection(self) -> None:
         @command_handler
-        def save(command: SaveCommand, context: MessageContext) -> str:
+        def save(command: SaveCommand, message_id: MessageId) -> str:
             raise NotImplementedError
 
         definition = declared_definition(save)
 
         assert isinstance(definition, StagedCommandDef)
-        assert get_parameters(definition.handler) == {"command": SaveCommand, "context": MessageContext}
+        assert get_parameters(definition.handler) == {"command": SaveCommand, "message_id": MessageId}
 
     def test_raises_unsupported_return_type_error_for_async_function(self) -> None:
         @command_handler
@@ -382,7 +382,7 @@ class TestGuard:
 class TestEffectHandler:
     def test_defines_effect_handler_by_effect_parameter_but_not_message_one(self) -> None:
         @effect_handler(middlewares=[pass_effect])
-        async def load(command: SaveCommand, effect: LoadEffect, context: EffectContext) -> str:
+        async def load(command: SaveCommand, effect: LoadEffect, effect_id: EffectId) -> str:
             raise NotImplementedError
 
         assert declared_definition(load) == EffectDef(

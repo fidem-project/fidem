@@ -17,7 +17,7 @@ from typing import Annotated, Final, Protocol
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.datastructures import FormData
 
-from fidem import Command, Fidem, MessageId, Query
+from fidem import Command, Fidem, Query
 
 __all__ = [
     "Handle",
@@ -108,7 +108,7 @@ class _Digest(Protocol):
     def update(self, data: bytes, /) -> None: ...
 
 
-async def _message_id(request: Request, idempotency_key: str) -> MessageId:
+async def _message_id(request: Request, idempotency_key: str) -> str:
     # Part by part, so the body is hashed without a copy.
     digest = sha256()
     for part in (

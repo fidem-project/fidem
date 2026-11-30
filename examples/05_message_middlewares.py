@@ -5,12 +5,12 @@ from typing import Any
 
 from fidem import (
     Command,
-    EffectContext,
+    EffectId,
     ExternalReadEffect,
     Fidem,
     InternalEffect,
     Message,
-    MessageContext,
+    MessageId,
     MessageMiddleware,
     MessageMiddlewareEffectful,
     Proceed,
@@ -79,8 +79,7 @@ async def handle_log(effect: LogEffect) -> None:
 
 # The rate service fails the first request with each effect id.
 @effect_handler
-async def handle_fetch_rate(effect: FetchRateEffect, effect_context: EffectContext) -> float:
-    effect_id = effect_context.effect_id
+async def handle_fetch_rate(effect: FetchRateEffect, effect_id: EffectId) -> float:
     if effect_id not in FAILED_EFFECT_IDS:
         FAILED_EFFECT_IDS.add(effect_id)
         print(f"[rates] effect {effect_id[:8]}: service is unavailable")
@@ -105,7 +104,7 @@ def cache(message: Message[Any]) -> MessageMiddlewareEffectful[object]:
 
 # Each attempt runs the handler anew with the same effect ids, so writes stay idempotent.
 def make_retry(attempts: int) -> MessageMiddleware:
-    def retry(context: MessageContext) -> MessageMiddlewareEffectful[object]:
+    def retry(message_id: MessageId) -> MessageMiddlewareEffectful[object]:
         attempt = 1
         while True:
             try:
@@ -113,7 +112,7 @@ def make_retry(attempts: int) -> MessageMiddleware:
             except TemporaryError as exc:
                 if attempt == attempts:
                     raise
-                yield from LogEffect(f"message {context.message_id}, attempt {attempt} failed: {exc}")
+                yield from LogEffect(f"message {message_id}, attempt {attempt} failed: {exc}")
                 attempt += 1
 
     return retry

@@ -42,7 +42,7 @@ _CHANNEL: Final = "fidem_outbox"
 
 # A tuple because asyncpg takes each row as the sequence of the query parameters.
 class _Row(NamedTuple):
-    id: MessageId
+    id: str
     event_id: EffectId
     source_message_id: MessageId
     handler: EventHandlerName
@@ -228,7 +228,7 @@ class AsyncpgOutboxStore(OutboxStore[_StoredEvent]):
         limit: int,
         lease: timedelta,
         max_attempts: int,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[_StoredEvent]]:
         records = await self._pool.fetch(_TAKE_SQL, *self._known_args, lease, limit, max_attempts, list(running))
         return self._deliveries(records)
@@ -237,7 +237,7 @@ class AsyncpgOutboxStore(OutboxStore[_StoredEvent]):
         self,
         max_attempts: int,
         error: str,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[_StoredEvent]]:
         records = await self._pool.fetch(_FAIL_EXHAUSTED_SQL, *self._known_args, max_attempts, error, list(running))
         return self._deliveries(records)

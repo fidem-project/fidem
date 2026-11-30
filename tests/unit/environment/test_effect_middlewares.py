@@ -9,7 +9,7 @@ from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime,
 from fidem.core.effects import Effect, Effectful
 from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EffectNotDefinedError, EnvironmentImpl
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageContext, QueryEffect
+from fidem.core.messages import MessageId, QueryEffect
 from fidem.core.operation_engine.definitions import StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import CallEffectHandlerInstruction, EffectCall, ExecutionPlan
@@ -60,9 +60,9 @@ class TestEffectMiddlewares:
 
         assert effect_calls == [
             EffectCall(
-                message_context=instruction.call.message_context,
+                message_id=instruction.call.message_id,
                 message=instruction.call.message,
-                effect_context=instruction.call.effect_context,
+                effect_id=instruction.call.effect_id,
                 effect=instruction.call.effect,
             )
         ]
@@ -286,8 +286,8 @@ class TestEffectMiddlewares:
             await barrier.wait()
             return await call_next()
 
-        async def resource(message_context: MessageContext) -> AsyncGenerator[Config]:
-            yield Config(message_context.message_id)
+        async def resource(message_id: MessageId) -> AsyncGenerator[Config]:
+            yield Config(message_id)
 
         async def handler(resource: Config) -> str:
             return resource.value

@@ -18,7 +18,7 @@ from fidem._signals import StopSignals
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.environment import EffectDef, EnvironmentImpl
 from fidem.core.guards import GuardDef, GuardInputDef
-from fidem.core.messages import Command, MessageId, Query
+from fidem.core.messages import Command, Query
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     CommandDef,
@@ -111,9 +111,12 @@ class Fidem:
         self,
         message: Command[ResultT] | Query[ResultT],
         *inputs: object,
-        message_id: MessageId | None = None,
+        message_id: str | None = None,
     ) -> ResultT:
-        """Runs the operation of the command or the query and returns its result, the guards get the inputs."""
+        """Runs the operation of the command or the query and returns its result, the guards get the inputs.
+
+        Without `message_id` the operation gets a random one.
+        """
         return await self._environment.handle(message, *inputs, message_id=message_id)
 
 

@@ -33,7 +33,7 @@ async def log(effect_call: EffectCall, call_next: CallNext) -> object:
         return await call_next()
     finally:
         elapsed = (perf_counter() - started) * 1000
-        print(f"[log {effect_call.message_context.message_id}] {name} took {elapsed:.1f} ms")
+        print(f"[log {effect_call.message_id}] {name} took {elapsed:.1f} ms")
 
 
 # Middlewares get their settings through a closure, they run before dependency injection.

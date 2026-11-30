@@ -28,7 +28,7 @@ from tests.effects import TestInternalEffect
 from tests.messages import TestCommand, TestEvent, TestQuery
 from tests.stubs import run
 from tests.unit.operation_engine.helpers import (
-    MESSAGE_CONTEXT,
+    MESSAGE_ID,
     handle_without_effects,
     make_engine,
     make_expected_instruction,
@@ -99,19 +99,17 @@ class TestGuardInputs:
     ) -> None:
         engine = make(greet, TOKEN_GUARD_DEFS)
 
-        assert run(engine.handle(message, MESSAGE_CONTEXT, [AccessToken("alice")])) == "hello alice"
+        assert run(engine.handle(message, MESSAGE_ID, [AccessToken("alice")])) == "hello alice"
 
     def test_matches_input_of_subclass_of_declared_type(self) -> None:
         engine = make_engine(greet, TOKEN_GUARD_DEFS)
 
-        assert run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [BearerToken("alice")])) == "hello alice"
+        assert run(engine.handle(TestCommand(), MESSAGE_ID, [BearerToken("alice")])) == "hello alice"
 
     def test_ignores_declared_input_operation_does_not_need(self) -> None:
         engine = make_engine(handle_without_effects, [*TOKEN_GUARD_DEFS, GuardInputDef(Locale)])
 
-        assert run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [AccessToken("alice"), Locale("en")])) == (
-            "command_result"
-        )
+        assert run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice"), Locale("en")])) == "command_result"
 
     def test_does_not_pass_inputs_into_effect_calls(self) -> None:
         def handler(user: User) -> Effectful[str, Effect[Any]]:
@@ -123,7 +121,7 @@ class TestGuardInputs:
         engine = make_engine(handler, TOKEN_GUARD_DEFS)
 
         assert_generator(
-            generator=engine.handle(command, MESSAGE_CONTEXT, [AccessToken("alice")]),
+            generator=engine.handle(command, MESSAGE_ID, [AccessToken("alice")]),
             steps=[YieldStep(make_expected_instruction(effect, command), None)],
             return_value="alice",
         )
@@ -140,7 +138,7 @@ class TestGuardInputs:
             middleware_defs=[MessageMiddlewareDef("retry", retry)],
         )
 
-        assert run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [AccessToken("alice")])) == "hello alice"
+        assert run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice")])) == "hello alice"
         assert calls == ["alice"]
 
 
@@ -149,7 +147,7 @@ class TestGuardInputErrors:
         engine = make_engine(greet, TOKEN_GUARD_DEFS)
 
         with pytest.raises(GuardInputNotDefinedError) as exc_info:
-            run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [AccessToken("alice"), Locale("en")]))
+            run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice"), Locale("en")]))
 
         assert exc_info.value.args == (Locale,)
 
@@ -157,7 +155,7 @@ class TestGuardInputErrors:
         engine = make_engine(greet, TOKEN_GUARD_DEFS)
 
         with pytest.raises(AmbiguousGuardInputError) as exc_info:
-            run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [AccessToken("alice"), BearerToken("bob")]))
+            run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice"), BearerToken("bob")]))
 
         assert exc_info.value.args == ([AccessToken, BearerToken],)
 
@@ -171,7 +169,7 @@ class TestGuardInputErrors:
         )
 
         with pytest.raises(AmbiguousGuardInputError) as exc_info:
-            run(engine.handle(TestCommand(), MESSAGE_CONTEXT, [BearerToken("alice")]))
+            run(engine.handle(TestCommand(), MESSAGE_ID, [BearerToken("alice")]))
 
         assert exc_info.value.args == ([AccessToken, BearerToken],)
 
@@ -180,7 +178,7 @@ class TestGuardInputErrors:
         engine = make_engine(greet, [GuardDef(make_counting_authenticate(calls)), GuardInputDef(AccessToken)])
 
         with pytest.raises(MissingGuardInputError) as exc_info:
-            run(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+            run(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert exc_info.value.args == ([AccessToken],)
         assert calls == []

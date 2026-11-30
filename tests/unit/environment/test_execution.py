@@ -4,10 +4,10 @@ from typing import Any
 
 import pytest
 
-from fidem.core.effects import Effect, EffectContext, Effectful
+from fidem.core.effects import Effect, Effectful, EffectId
 from fidem.core.environment import EffectDef, EffectNotDefinedError, EnvironmentImpl
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageContext, QueryEffect
+from fidem.core.messages import MessageId, QueryEffect
 from fidem.core.operation_engine.definitions import StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import ExecutionPlan, Instruction
@@ -20,12 +20,12 @@ from tests.unit.environment.helpers import Config, make_failing_handler, make_in
 
 @dataclass(frozen=True, slots=True)
 class EffectHandlerCall:
-    context: EffectContext
+    effect_id: EffectId
     effect: Effect[Any]
 
 
 class TestHandle:
-    async def test_passes_command_message_context_and_inputs_into_operation_engine(self) -> None:
+    async def test_passes_command_message_id_and_inputs_into_operation_engine(self) -> None:
         command = TestCommand()
         operation_engine_mock = make_operation_engine_mock(GeneratorFunctionStub())
 
@@ -34,15 +34,24 @@ class TestHandle:
 
         operation_engine_mock.handle.assert_called_once_with(
             message=command,
-            message_context=MessageContext(message_id="test_message_id"),
+            message_id=MessageId("test_message_id"),
             inputs=("first_input", "second_input"),
         )
 
-    async def test_passes_same_message_context_into_operation_engine_and_effect_handler(self) -> None:
-        async def handler(message_context: MessageContext) -> None:
-            message_contexts.append(message_context)
+    @pytest.mark.parametrize(argnames="message_id", argvalues=["test_message_id", None], ids=["passed", "generated"])
+    async def test_passes_message_id_of_its_own_type_into_operation_engine(self, message_id: str | None) -> None:
+        operation_engine_mock = make_operation_engine_mock(GeneratorFunctionStub())
 
-        message_contexts: MutableSequence[MessageContext] = []
+        async with EnvironmentImpl(operation_engine=operation_engine_mock) as environment:
+            await environment.handle(TestCommand(), message_id=message_id)
+
+        assert type(operation_engine_mock.handle.call_args.kwargs["message_id"]) is MessageId
+
+    async def test_passes_same_message_id_into_operation_engine_and_effect_handler(self) -> None:
+        async def handler(message_id: MessageId) -> None:
+            message_ids.append(message_id)
+
+        message_ids: MutableSequence[MessageId] = []
         operation_engine_mock = make_operation_engine_mock(
             GeneratorFunctionStub(steps=[YieldStep(make_instruction(), None)])
         )
@@ -54,8 +63,8 @@ class TestHandle:
         async with environment:
             await environment.handle(TestCommand())
 
-        assert message_contexts == [operation_engine_mock.handle.call_args.kwargs["message_context"]]
-        assert message_contexts[0] is operation_engine_mock.handle.call_args.kwargs["message_context"]
+        assert message_ids == [operation_engine_mock.handle.call_args.kwargs["message_id"]]
+        assert message_ids[0] is operation_engine_mock.handle.call_args.kwargs["message_id"]
 
     async def test_generates_different_message_ids_when_message_id_not_passed(self) -> None:
         operation_engine_mock = make_operation_engine_mock(GeneratorFunctionStub())
@@ -64,9 +73,7 @@ class TestHandle:
             await environment.handle(TestCommand())
             await environment.handle(TestCommand())
 
-        message_ids = {
-            call.kwargs["message_context"].message_id for call in operation_engine_mock.handle.call_args_list
-        }
+        message_ids = {call.kwargs["message_id"] for call in operation_engine_mock.handle.call_args_list}
         assert len(message_ids) == 2
 
     async def test_returns_execution_plan_result(self) -> None:
@@ -79,8 +86,8 @@ class TestHandle:
         assert result == execution_plan_result
 
     async def test_calls_effect_handler_and_sends_its_result_into_execution_plan(self) -> None:
-        async def handler(context: EffectContext, effect: TestInternalEffect) -> str:
-            calls.append(EffectHandlerCall(context=context, effect=effect))
+        async def handler(effect_id: EffectId, effect: TestInternalEffect) -> str:
+            calls.append(EffectHandlerCall(effect_id=effect_id, effect=effect))
             return effect_result
 
         calls: MutableSequence[EffectHandlerCall] = []
@@ -97,7 +104,7 @@ class TestHandle:
         async with environment:
             await environment.handle(TestCommand())
 
-        assert calls == [EffectHandlerCall(context=instruction.call.effect_context, effect=instruction.call.effect)]
+        assert calls == [EffectHandlerCall(effect_id=instruction.call.effect_id, effect=instruction.call.effect)]
 
     async def test_throws_effect_handler_error_into_execution_plan(self) -> None:
         def execution_plan(**_: object) -> ExecutionPlan[str]:
@@ -179,7 +186,7 @@ class TestHandle:
 
 class TestExecuteWithOperationEngine:
     async def test_executes_command_with_effects(self) -> None:
-        def handler(context: MessageContext, command: TestCommand) -> Effectful[str, Effect[Any]]:
+        def handler(message_id: MessageId, command: TestCommand) -> Effectful[str, Effect[Any]]:
             internal_result = yield from TestInternalEffect()
             external_result = yield from TestExternalReadEffect()
             database_result = yield from TestDatabaseWriteEffect()
@@ -209,13 +216,13 @@ class TestExecuteWithOperationEngine:
         assert result == "internal, external, database"
 
     async def test_passes_same_effect_ids_when_command_replayed_with_same_message_id(self) -> None:
-        def handler(context: MessageContext, command: TestCommand) -> Effectful[str, Effect[Any]]:
+        def handler(message_id: MessageId, command: TestCommand) -> Effectful[str, Effect[Any]]:
             yield from TestInternalEffect()
             yield from TestInternalEffect()
             return "command_result"
 
-        async def handle_internal(context: EffectContext) -> str:
-            effect_ids.append(context.effect_id)
+        async def handle_internal(effect_id: EffectId) -> str:
+            effect_ids.append(effect_id)
             return "effect_result"
 
         effect_ids: MutableSequence[str] = []
@@ -234,10 +241,10 @@ class TestExecuteWithOperationEngine:
 
 class TestGuards:
     async def test_executes_guard_effects_before_handler(self) -> None:
-        def config(context: MessageContext) -> Effectful[Config, QueryEffect]:
-            return Config(f"{context.message_id} {(yield from TestInternalEffect())}")
+        def config(message_id: MessageId) -> Effectful[Config, QueryEffect]:
+            return Config(f"{message_id} {(yield from TestInternalEffect())}")
 
-        async def handle_internal(message_context: MessageContext) -> str:
+        async def handle_internal(message_id: MessageId) -> str:
             return "effect_result"
 
         def handler(config: Config) -> Effectful[str, Effect[Any]]:

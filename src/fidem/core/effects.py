@@ -1,5 +1,4 @@
 from collections.abc import Awaitable, Callable, Generator
-from dataclasses import dataclass
 from typing import Any, Self
 
 __all__ = [
@@ -8,7 +7,6 @@ __all__ = [
     "DatabaseReadEffect",
     "DatabaseWriteEffect",
     "Effect",
-    "EffectContext",
     "EffectHandler",
     "EffectId",
     "EffectName",
@@ -32,15 +30,13 @@ class Effect[ResultT]:
 type Effectful[ResultT, EffectT: Effect[Any]] = Generator[EffectT, Any, ResultT]
 
 
-type EffectId = str
+class EffectId(str):
+    """The id of an effect, derived from the message id and the position of the effect, so a retry gets the same ids."""
+
+
 type EffectName = str
 """A stable name of an effect type for serialization and storage."""
 type EffectVersion = int
-
-
-@dataclass(slots=True, frozen=True)
-class EffectContext:
-    effect_id: EffectId
 
 
 class ControlEffect[ResultT](Effect[ResultT]):

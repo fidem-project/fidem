@@ -13,7 +13,7 @@ from fidem import (
     ExternalWriteEffect,
     Fidem,
     InternalEffect,
-    MessageContext,
+    MessageId,
     MessageMiddlewareEffectful,
     NowEffect,
     Proceed,
@@ -108,9 +108,9 @@ async def handle_greeting(effect: GreetingEffect) -> str:
 
 
 @command_handler
-def greet(command: GreetCommand, context: MessageContext) -> StagedEffectful[str]:
+def greet(command: GreetCommand, message_id: MessageId) -> StagedEffectful[str]:
     greeting = yield from GreetingEffect(command.name)
-    return f"{greeting} in {context.message_id}"
+    return f"{greeting} in {message_id}"
 
 
 @query_handler

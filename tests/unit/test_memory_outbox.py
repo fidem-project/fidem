@@ -8,7 +8,7 @@ import pytest
 
 from fidem.core.effects import InternalEffect
 from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EnvironmentImpl
-from fidem.core.messages import Event, MessageContext, StagedEffectful
+from fidem.core.messages import Event, MessageId, StagedEffectful
 from fidem.core.operation_engine.definitions import EventDef, StagedCommandDef, StagedEventHandlerDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import EffectCall
@@ -72,8 +72,8 @@ class Deliveries:
         self.running: int = 0
         self.max_running: int = 0
 
-    async def handle(self, effect: WorkEffect, message_context: MessageContext) -> None:
-        self.calls.append((effect.value, message_context.message_id))
+    async def handle(self, effect: WorkEffect, message_id: MessageId) -> None:
+        self.calls.append((effect.value, message_id))
         self.running += 1
         self.max_running = max(self.max_running, self.running)
         self.started.set()
@@ -138,6 +138,7 @@ class TestMemoryOutbox:
         assert statuses(outbox.rows) == [("handler0", OutboxStatus.DONE, 1), ("handler1", OutboxStatus.DONE, 1)]
         assert sorted(deliveries.calls) == sorted(("a", row.message_id) for row in outbox.rows)
         assert all(row.message_id.endswith(f":{row.handler}") for row in outbox.rows)
+        assert all(type(message_id) is MessageId for _, message_id in deliveries.calls)
 
     async def test_retries_failed_delivery_and_marks_it_failed_with_traceback_after_last_attempt(
         self,

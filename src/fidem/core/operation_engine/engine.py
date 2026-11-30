@@ -11,7 +11,6 @@ from fidem.core.effects import (
     DatabaseReadEffect,
     DatabaseWriteEffect,
     Effect,
-    EffectContext,
     Effectful,
     EffectId,
     ExternalEffect,
@@ -19,7 +18,7 @@ from fidem.core.effects import (
     InternalEffect,
 )
 from fidem.core.guards import GuardContainer, GuardDef, GuardedFunction, GuardInputDef, GuardResolutionStep, GuardValues
-from fidem.core.messages import QUERY_EFFECT_TYPES, Command, Event, EventHandlerName, Message, MessageContext, Query
+from fidem.core.messages import QUERY_EFFECT_TYPES, Command, Event, EventHandlerName, Message, MessageId, Query
 from fidem.core.operation_engine.definitions import (
     AnyEventHandlerDef,
     AtomicCommandDef,
@@ -86,7 +85,7 @@ class _EffectIdGenerator:
     def __call__(self) -> EffectId:
         if self._random is None:
             self._random = Random(self._seed)  # noqa: S311 - determinism is required, not cryptographic strength
-        return self._random.randbytes(16).hex()
+        return EffectId(self._random.randbytes(16).hex())
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +128,7 @@ class _Execution:
     """One run of a message."""
 
     message: Message[Any]
-    message_context: MessageContext
+    message_id: MessageId
     values: GuardValues
     seed: str
     declared_events: Mapping[type[Message[Any]], _PreparedEvent]
@@ -169,9 +168,9 @@ class _EffectPlanner:
             return self.plan(_call_in_implicit_transaction(effect))
         if isinstance(effect, _HANDLED_EFFECT_TYPES):
             effect_call = EffectCall(
-                message_context=self.execution.message_context,
+                message_id=self.execution.message_id,
                 message=self.execution.message,
-                effect_context=EffectContext(effect_id=self.generate_effect_id()),
+                effect_id=self.generate_effect_id(),
                 effect=effect,
             )
             return CallEffectHandlerInstruction(call=effect_call)
@@ -203,7 +202,7 @@ class _EffectPlanner:
             events.append(
                 OutboxEvent(
                     event_id=event_id,
-                    source_message_id=self.execution.message_context.message_id,
+                    source_message_id=self.execution.message_id,
                     name=event_def.name,
                     version=event_def.version,
                     handlers=tuple(handler_def.name for handler_def in event_def.handler_defs),
@@ -334,20 +333,20 @@ class OperationEngineImpl(OperationEngine):
     def handle[ResultT](
         self,
         message: Command[ResultT] | Query[ResultT],
-        message_context: MessageContext,
+        message_id: MessageId,
         inputs: Collection[object] = (),
     ) -> ExecutionPlan[ResultT]:
         prepared_message = self._type_to_message.get(type(message))
         if prepared_message is None:
             raise MessageNotDefinedError(type(message))
         key_to_input = self._guard_container.match_inputs(inputs, prepared_message.input_keys)
-        return (yield from self._run_operation(prepared_message, message, message_context, key_to_input))
+        return (yield from self._run_operation(prepared_message, message, message_id, key_to_input))
 
     def deliver(
         self,
         event: Event,
         handler: EventHandlerName,
-        message_context: MessageContext,
+        message_id: MessageId,
     ) -> ExecutionPlan[None]:
         prepared_event = self._type_to_event.get(type(event))
         if prepared_event is None:
@@ -355,19 +354,19 @@ class OperationEngineImpl(OperationEngine):
         prepared_handler = prepared_event.handlers.get(handler)
         if prepared_handler is None:
             raise EventHandlerNotDefinedError(type(event), handler)
-        yield from self._run_operation(prepared_handler, event, message_context, {})
+        yield from self._run_operation(prepared_handler, event, message_id, {})
 
     def _run_operation[MessageDefT: _AnyMessageDef](
         self,
         prepared_message: _PreparedMessage[MessageDefT],
         message: Message[Any],
-        message_context: MessageContext,
+        message_id: MessageId,
         key_to_input: Mapping[DependencyKey, object],
     ) -> ExecutionPlan[Any]:
         message_def = prepared_message.message_def
         if not isinstance(message_def, QueryDef) and message_def.execution_mode != ExecutionMode.EPHEMERAL:
             raise NotImplementedError(f"Execution mode {message_def.execution_mode} is not implemented yet")
-        execution = self._make_execution(message, message_context, key_to_input)
+        execution = self._make_execution(message, message_id, key_to_input)
         try:
             return (yield from _run_chain(prepared_message, execution))
         except _EngineError as exc:
@@ -376,15 +375,14 @@ class OperationEngineImpl(OperationEngine):
     def _make_execution(
         self,
         message: Message[Any],
-        message_context: MessageContext,
+        message_id: MessageId,
         key_to_input: Mapping[DependencyKey, object],
     ) -> _Execution:
-        message_id = message_context.message_id
-        values = make_message_dependencies(message, message_context)
+        values = make_message_dependencies(message, message_id)
         values.update(key_to_input)
         return _Execution(
             message=message,
-            message_context=message_context,
+            message_id=message_id,
             values=values,
             # The length prefix keeps the seeds of different messages apart whatever their ids are.
             seed=f"{len(message_id)}:{message_id}",

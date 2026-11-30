@@ -1,4 +1,4 @@
-from fidem.core.messages import Command, Event, Query
+from fidem.core.messages import Command, Event, MessageId, Query
 
 
 class TestCommand(Command[str]):
@@ -10,4 +10,8 @@ class TestQuery(Query[str]):
 
 
 class TestEvent(Event):
+    pass
+
+
+class RequestId(MessageId):
     pass

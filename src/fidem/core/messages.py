@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any, Final, Never
 
 from fidem.core.effects import (
@@ -22,7 +21,6 @@ __all__ = [
     "Event",
     "EventHandlerName",
     "Message",
-    "MessageContext",
     "MessageId",
     "MessageName",
     "MessageVersion",
@@ -39,15 +37,13 @@ class Message[ResultT](Effect[ResultT]):
     pass
 
 
-type MessageId = str
+class MessageId(str):
+    """The id of an operation: a repeat of the message with the same id repeats the operation."""
+
+
 type MessageName = str
 type MessageVersion = int
 type EventHandlerName = str
-
-
-@dataclass(slots=True, frozen=True)
-class MessageContext:
-    message_id: MessageId
 
 
 class Command[ResultT](Message[ResultT]):

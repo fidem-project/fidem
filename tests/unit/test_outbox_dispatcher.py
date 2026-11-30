@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from fidem.core.environment import Environment
-from fidem.core.messages import Event, MessageId
+from fidem.core.messages import Event
 from fidem.core.outbox import OutboxDelivery, OutboxDispatcher, OutboxDispatcherOptions, OutboxStore, RetryPolicy
 from tests.messages import TestEvent
 
@@ -71,7 +71,13 @@ class TestOutboxDispatcherOptions:
             OutboxDispatcherOptions(**arguments)  # pyright: ignore[reportArgumentType] - the arguments are checked at runtime
 
 
-DELIVERY = OutboxDelivery(message_id="event:handler", event_name="test", handler="handler", attempts=1, payload=None)
+DELIVERY = OutboxDelivery(
+    message_id="event:handler",
+    event_name="test",
+    handler="handler",
+    attempts=1,
+    payload=None,
+)
 
 
 class StoreStub(OutboxStore[None]):
@@ -88,7 +94,7 @@ class StoreStub(OutboxStore[None]):
         limit: int,
         lease: timedelta,
         max_attempts: int,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[None]]:
         self.taking.set()
         if self._gate is not None:
@@ -101,7 +107,7 @@ class StoreStub(OutboxStore[None]):
         self,
         max_attempts: int,
         error: str,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[None]]:
         return ()
 

@@ -4,7 +4,7 @@ from typing import Any, NewType, Protocol
 import pytest
 
 from fidem.core.di.core import (
-    MESSAGE_CONTEXT_KEY,
+    MESSAGE_ID_KEY,
     DependencyKey,
     DependencyNotFoundError,
     DuplicateDependencyError,
@@ -23,9 +23,9 @@ from fidem.core.guards import (
     PreparedGuards,
     UnsupportedGuardInputTypeError,
 )
-from fidem.core.messages import Command, Message, MessageContext, QueryEffect
+from fidem.core.messages import Command, Message, MessageId, QueryEffect
 from fidem.core.testing import assert_generator
-from tests.messages import TestCommand
+from tests.messages import RequestId, TestCommand
 from tests.stubs import run
 
 
@@ -126,17 +126,17 @@ class TestGuardProvider:
 
 
 class TestMessageHandlerPreparation:
-    def test_passes_message_and_message_context_into_handler(self) -> None:
-        def handler(context: MessageContext, command: TestCommand) -> Effectful[str, Effect[Any]]:
+    def test_passes_message_and_message_id_into_handler(self) -> None:
+        def handler(message_id: MessageId, command: TestCommand) -> Effectful[str, Effect[Any]]:
             yield from ()
-            return f"{context.message_id} {command is MESSAGE}"
+            return f"{message_id} {command is MESSAGE}"
 
         prepared = GuardContainer(message_types=[TestCommand]).prepare(TestCommand, [handler])
 
         assert_generator(generator=prepared.functions[0].call(make_values()), return_value="test_message_id True")
 
     def test_passes_guard_values_into_handler(self) -> None:
-        def service(context: MessageContext) -> Effectful[Service, QueryEffect]:
+        def service(message_id: MessageId) -> Effectful[Service, QueryEffect]:
             yield from ()
             return result
 
@@ -219,7 +219,7 @@ class TestMessageHandlerPreparation:
         assert exc_info.value.args == (DependencyKey(name="", type=Service), "command", OtherCommand)
 
     def test_collects_guards_in_topological_order(self) -> None:
-        def other(context: MessageContext) -> Effectful[OtherService, QueryEffect]:
+        def other(message_id: MessageId) -> Effectful[OtherService, QueryEffect]:
             yield from ()
             return OtherService()
 
@@ -249,7 +249,7 @@ class TestMessageHandlerPreparation:
         assert prepared.steps == ()
 
     def test_collects_guards_of_all_functions_once_in_topological_order(self) -> None:
-        def other(context: MessageContext) -> Effectful[OtherService, QueryEffect]:
+        def other(message_id: MessageId) -> Effectful[OtherService, QueryEffect]:
             yield from ()
             return OtherService()
 
@@ -299,14 +299,28 @@ class TestGuardValidation:
             GuardContainer(guard_defs=[GuardDef(service)], message_types=[TestCommand])
 
     def test_raises_duplicate_dependency_error_when_guard_has_builtin_key(self) -> None:
-        def message_context() -> Effectful[MessageContext, QueryEffect]:
+        def message_id() -> Effectful[MessageId, QueryEffect]:
             yield from ()
-            return MessageContext(message_id="test")
+            return MessageId("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            GuardContainer(guard_defs=[GuardDef(message_context, name="message_context")])
+            GuardContainer(guard_defs=[GuardDef(message_id, name="message_id")])
 
-        assert exc_info.value.args == (MESSAGE_CONTEXT_KEY,)
+        assert exc_info.value.args == (MESSAGE_ID_KEY,)
+
+    @pytest.mark.parametrize(argnames="id_type", argvalues=[MessageId, RequestId], ids=["message_id", "subclass"])
+    def test_raises_duplicate_dependency_error_when_guard_value_could_be_taken_for_message_id(
+        self,
+        id_type: type[MessageId],
+    ) -> None:
+        def user_message_id() -> Effectful[MessageId, QueryEffect]:
+            yield from ()
+            return id_type("test")
+
+        with pytest.raises(DuplicateDependencyError) as exc_info:
+            GuardContainer(guard_defs=[GuardDef(user_message_id, type=id_type)])
+
+        assert exc_info.value.args == (DependencyKey(name="", type=id_type),)
 
 
 class TestGuardInputValidation:
@@ -333,16 +347,21 @@ class TestGuardInputValidation:
         assert exc_info.value.args == (input_type,)
 
     @pytest.mark.parametrize(
-        argnames="guard_def",
-        argvalues=[GuardDef(make_service, name="service"), GuardDef(make_special_service)],
-        ids=["named_guard_of_input_type", "guard_of_input_subclass"],
+        argnames=("input_type", "guard_def"),
+        argvalues=[
+            (Service, GuardDef(make_service, name="service")),
+            (Service, GuardDef(make_special_service)),
+            (SpecialService, GuardDef(make_service)),
+        ],
+        ids=["named_guard_of_input_type", "guard_of_input_subclass", "guard_of_input_base"],
     )
     def test_raises_duplicate_dependency_error_when_guard_value_could_be_taken_for_input(
         self,
+        input_type: type[Service],
         guard_def: GuardDef[Any],
     ) -> None:
         with pytest.raises(DuplicateDependencyError):
-            GuardContainer(guard_defs=[GuardInputDef(Service), guard_def])
+            GuardContainer(guard_defs=[GuardInputDef(input_type), guard_def])
 
     def test_raises_duplicate_dependency_error_when_input_is_declared_twice(self) -> None:
         with pytest.raises(DuplicateDependencyError) as exc_info:
@@ -374,11 +393,11 @@ class TestGuardInputValidation:
 
 
 MESSAGE = TestCommand()
-MESSAGE_CONTEXT = MessageContext(message_id="test_message_id")
+MESSAGE_ID = MessageId("test_message_id")
 
 
 def make_values() -> GuardValues:
-    return make_message_dependencies(MESSAGE, MESSAGE_CONTEXT)
+    return make_message_dependencies(MESSAGE, MESSAGE_ID)
 
 
 def run_steps(prepared: PreparedGuards, values: GuardValues) -> None:

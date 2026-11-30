@@ -12,7 +12,7 @@ from fidem import (
     Command,
     EnvironmentNotStartedError,
     Fidem,
-    MessageContext,
+    MessageId,
     Query,
     command,
     command_handler,
@@ -63,8 +63,8 @@ class RememberCommand(Command[str]):
 
 
 @command_handler
-def remember(command: RememberCommand, context: MessageContext) -> str:
-    return context.message_id
+def remember(command: RememberCommand, message_id: MessageId) -> str:
+    return message_id
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,8 +3,8 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from fidem.core.effects import Effect, EffectContext, Effectful, HandledEffect
-from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageContext, Query
+from fidem.core.effects import Effect, Effectful, EffectId, HandledEffect
+from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.transactions import AnyTransaction
 
@@ -30,9 +30,9 @@ type ExecutionPlan[ResultT] = Effectful[ResultT, Instruction[Any]]
 class EffectCall:
     """A call of the handler of an effect that a message yielded."""
 
-    message_context: MessageContext
+    message_id: MessageId
     message: Message[Any]
-    effect_context: EffectContext
+    effect_id: EffectId
     effect: HandledEffect[Any]
 
 
@@ -60,7 +60,7 @@ class OperationEngine(ABC):
     def handle[ResultT](
         self,
         message: Command[ResultT] | Query[ResultT],
-        message_context: MessageContext,
+        message_id: MessageId,
         inputs: Collection[object] = (),
     ) -> ExecutionPlan[ResultT]:
         """Plans the operation of the command or the query, the guards get the inputs."""
@@ -71,7 +71,7 @@ class OperationEngine(ABC):
         self,
         event: Event,
         handler: EventHandlerName,
-        message_context: MessageContext,
+        message_id: MessageId,
     ) -> ExecutionPlan[None]:
         """Plans the operation of one handler of the event."""
         raise NotImplementedError

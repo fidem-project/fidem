@@ -6,7 +6,7 @@ import pytest
 from fidem.core.di.core import DependencyNotFoundError, UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
-from fidem.core.messages import AtomicEffectful, Event, MessageContext, QueryEffect, StagedEffectful, StagedHandler
+from fidem.core.messages import AtomicEffectful, Event, MessageId, QueryEffect, StagedEffectful, StagedHandler
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
@@ -37,7 +37,7 @@ from fidem.core.transactions import IMPLICIT_WRITE_TRANSACTION, WriteTransaction
 from tests.effects import TestDatabaseWriteEffect, TestInternalEffect
 from tests.messages import TestCommand, TestEvent
 from tests.unit.operation_engine.helpers import (
-    MESSAGE_CONTEXT,
+    MESSAGE_ID,
     OtherService,
     Service,
     collect_effect_ids,
@@ -133,7 +133,7 @@ def plan_publishing(event: Event) -> ExecutionPlan[Any]:
     def handler() -> StagedEffectful[None, Event]:
         yield from event
 
-    return make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_CONTEXT)
+    return make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID)
 
 
 def retry_once() -> MessageMiddlewareEffectful[object]:
@@ -151,7 +151,7 @@ class TestEvents:
 
         event = TestEvent()
         engine = make_engine(handler, command_def_type=AtomicCommandDef, event_defs=EVENT_DEFS)
-        execution_plan = engine.handle(TestCommand(), MESSAGE_CONTEXT)
+        execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
 
         instruction = execution_plan.send(None)
         assert isinstance(instruction, RunTransactionInstruction)
@@ -177,7 +177,7 @@ class TestEvents:
         assert effects[0].call.effect.events == (
             OutboxEvent(
                 event_id=outbox_event.event_id,
-                source_message_id="test_message_id",
+                source_message_id=MESSAGE_ID,
                 name="test.event",
                 version=2,
                 handlers=("first", "second"),
@@ -197,19 +197,19 @@ class TestEvents:
             yield from TestInternalEffect()
             yield from TestInternalEffect()
 
-        effects = collect_effects(make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_CONTEXT))
-        plain_effect_ids = collect_effect_ids(make_engine(plain_handler).handle(TestCommand(), MESSAGE_CONTEXT))
+        effects = collect_effects(make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID))
+        plain_effect_ids = collect_effect_ids(make_engine(plain_handler).handle(TestCommand(), MESSAGE_ID))
 
         outbox_effect = effects[2].call.effect
         assert isinstance(outbox_effect, WriteOutboxEffect)
-        assert [effects[0].call.effect_context.effect_id, outbox_effect.events[0].event_id] == plain_effect_ids[:2]
-        assert effects[1].call.effect_context.effect_id == plain_effect_ids[2]
+        assert [effects[0].call.effect_id, outbox_effect.events[0].event_id] == plain_effect_ids[:2]
+        assert effects[1].call.effect_id == plain_effect_ids[2]
 
     def test_generates_same_event_ids_for_same_message_id(self) -> None:
         first = collect_effects(plan_publishing(TestEvent()))
         second = collect_effects(plan_publishing(TestEvent()))
 
-        assert [effect.call.effect_context for effect in first] == [effect.call.effect_context for effect in second]
+        assert [effect.call.effect_id for effect in first] == [effect.call.effect_id for effect in second]
         assert isinstance(first[0].call.effect, WriteOutboxEffect)
         assert isinstance(second[0].call.effect, WriteOutboxEffect)
         assert first[0].call.effect.events[0].event_id == second[0].call.effect.events[0].event_id
@@ -229,7 +229,7 @@ class TestEvents:
         second = TestEvent()
         engine = make_engine(handler, command_def_type=AtomicCommandDef, event_defs=EVENT_DEFS)
 
-        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert len(effects) == 1
         assert isinstance(effects[0].call.effect, WriteOutboxEffect)
@@ -246,7 +246,7 @@ class TestEvents:
     ) -> None:
         engine = make_engine(handler, command_def_type=command_def_type, event_defs=EVENT_DEFS)
 
-        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert not any(isinstance(effect.call.effect, WriteOutboxEffect) for effect in effects)
 
@@ -258,7 +258,7 @@ class TestEvents:
 
         first = TestEvent()
         second = TestEvent()
-        execution_plan = make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_CONTEXT)
+        execution_plan = make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID)
 
         instruction = execution_plan.send(None)
         assert isinstance(instruction, RunTransactionInstruction)
@@ -297,7 +297,7 @@ class TestEvents:
             event_defs=EVENT_DEFS,
         )
 
-        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert len(effects) == 1
         assert isinstance(effects[0].call.effect, WriteOutboxEffect)
@@ -327,7 +327,7 @@ class TestEvents:
             event_defs=EVENT_DEFS,
         )
 
-        result = run_plan(engine.handle(TestCommand(), MESSAGE_CONTEXT), write_outbox_once)
+        result = run_plan(engine.handle(TestCommand(), MESSAGE_ID), write_outbox_once)
 
         assert result == "effect_result"
         assert len(outbox_effects) == 2
@@ -345,7 +345,7 @@ class TestEvents:
         engine = make_engine(handler, command_def_type=command_def_type, event_defs=EVENT_DEFS)
 
         with pytest.raises(EventNotDefinedError) as exc_info:
-            run_plan(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+            run_plan(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert exc_info.value.args == (UndefinedEvent,)
 
@@ -362,7 +362,7 @@ class TestEvents:
         )
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
-            run_plan(engine.handle(TestCommand(), MESSAGE_CONTEXT))
+            run_plan(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert exc_info.value.args == (event,)
 
@@ -373,12 +373,12 @@ class TestDeliver:
 
         assert engine.event_defs == tuple(EVENT_DEFS)
 
-    def test_runs_named_staged_handler_with_event_and_message_context(self) -> None:
-        def handler(event: TestEvent, message_context: MessageContext) -> StagedEffectful[None]:
-            calls.append((event, message_context))
+    def test_runs_named_staged_handler_with_event_and_message_id(self) -> None:
+        def handler(event: TestEvent, message_id: MessageId) -> StagedEffectful[None]:
+            calls.append((event, message_id))
             yield from effect
 
-        calls: MutableSequence[tuple[TestEvent, MessageContext]] = []
+        calls: MutableSequence[tuple[TestEvent, MessageId]] = []
         event = TestEvent()
         effect = TestInternalEffect()
         engine = OperationEngineImpl(
@@ -391,9 +391,9 @@ class TestDeliver:
             ],
         )
 
-        effects = collect_effects(engine.deliver(event, "test", MESSAGE_CONTEXT))
+        effects = collect_effects(engine.deliver(event, "test", MESSAGE_ID))
 
-        assert calls == [(event, MESSAGE_CONTEXT)]
+        assert calls == [(event, MESSAGE_ID)]
         assert [instruction.call.effect for instruction in effects] == [effect]
         assert effects[0].call.message is event
 
@@ -401,7 +401,7 @@ class TestDeliver:
         engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
         transactions: MutableSequence[object] = []
 
-        run_plan(engine.deliver(TestEvent(), "second", MESSAGE_CONTEXT), on_transaction=transactions.append)
+        run_plan(engine.deliver(TestEvent(), "second", MESSAGE_ID), on_transaction=transactions.append)
 
         assert transactions == [save_nothing]
 
@@ -416,7 +416,7 @@ class TestDeliver:
             ],
         )
 
-        effects = collect_effects(engine.deliver(TestEvent(), "test", MessageContext(message_id="event:test")))
+        effects = collect_effects(engine.deliver(TestEvent(), "test", MessageId("event:test")))
 
         assert isinstance(effects[0].call.effect, WriteOutboxEffect)
         assert [outbox_event.source_message_id for outbox_event in effects[0].call.effect.events] == ["event:test"]
@@ -425,7 +425,7 @@ class TestDeliver:
         engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
 
         with pytest.raises(EventNotDefinedError) as exc_info:
-            run_plan(engine.deliver(UndefinedEvent(), "first", MESSAGE_CONTEXT))
+            run_plan(engine.deliver(UndefinedEvent(), "first", MESSAGE_ID))
 
         assert exc_info.value.args == (UndefinedEvent,)
 
@@ -433,7 +433,7 @@ class TestDeliver:
         engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
 
         with pytest.raises(EventHandlerNotDefinedError) as exc_info:
-            run_plan(engine.deliver(TestEvent(), "unknown", MESSAGE_CONTEXT))
+            run_plan(engine.deliver(TestEvent(), "unknown", MESSAGE_ID))
 
         assert exc_info.value.args == (TestEvent, "unknown")
 
@@ -442,7 +442,7 @@ class TestDeliver:
         engine = OperationEngineImpl(event_defs=[EventDef("test", TestEvent, handler_defs=[handler_def])])
 
         with pytest.raises(NotImplementedError):
-            run_plan(engine.deliver(TestEvent(), "test", MESSAGE_CONTEXT))
+            run_plan(engine.deliver(TestEvent(), "test", MESSAGE_ID))
 
 
 class TestHandleEvent:
@@ -450,7 +450,7 @@ class TestHandleEvent:
         engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
 
         with pytest.raises(MessageNotDefinedError) as exc_info:
-            engine.handle(TestEvent(), MESSAGE_CONTEXT).send(None)  # pyright: ignore[reportArgumentType] - checks what the type forbids
+            engine.handle(TestEvent(), MESSAGE_ID).send(None)  # pyright: ignore[reportArgumentType] - checks what the type forbids
 
         assert exc_info.value.args == (TestEvent,)
 

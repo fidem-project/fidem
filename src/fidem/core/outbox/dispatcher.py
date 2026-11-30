@@ -12,7 +12,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from fidem.core.environment import Environment
-from fidem.core.messages import Event, EventHandlerName, MessageId, MessageName
+from fidem.core.messages import Event, EventHandlerName, MessageName
 
 __all__ = [
     "OutboxDelivery",
@@ -77,7 +77,7 @@ class OutboxDispatcherOptions:
 class OutboxDelivery[PayloadT]:
     """A delivery of an event to one of its handlers that a dispatcher has taken."""
 
-    message_id: MessageId
+    message_id: str
     """The message id of the operation of the handler, which also identifies the delivery."""
     event_name: MessageName
     handler: EventHandlerName
@@ -96,7 +96,7 @@ class OutboxStore[PayloadT](ABC):
         limit: int,
         lease: timedelta,
         max_attempts: int,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[PayloadT]]:
         """Takes up to `limit` pending deliveries available now and known to the code, counts an attempt of each.
 
@@ -110,7 +110,7 @@ class OutboxStore[PayloadT](ABC):
         self,
         max_attempts: int,
         error: str,
-        running: Collection[MessageId],
+        running: Collection[str],
     ) -> Sequence[OutboxDelivery[PayloadT]]:
         """Marks failed the available deliveries that have used up their attempts and returns them.
 
@@ -155,7 +155,7 @@ class OutboxDispatcher:
         self._environment: Environment = environment
         self._options: OutboxDispatcherOptions = options
         self._deliveries: MutableSet[Task[None]] = set()
-        self._handling: MutableSet[MessageId] = set()
+        self._handling: MutableSet[str] = set()
         """Deliveries whose handlers run, the store skips them even when their lease has ended."""
         self._delivery_finished: AsyncioEvent = AsyncioEvent()
         self._dispatching: Task[None] | None = None
