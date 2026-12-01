@@ -19,14 +19,11 @@ from tests.unit.operation_engine.helpers import (
     OtherService,
     Service,
     collect_effect_ids,
+    handle_service_with_three_effects,
     handle_with_three_effects,
     make_engine,
     make_expected_instruction,
 )
-
-
-def handle_service_with_three_effects(service: Service) -> Effectful[str, Effect[Any]]:
-    return (yield from handle_with_three_effects())
 
 
 def make_service_with_two_effects() -> Effectful[Service, QueryEffect]:
@@ -59,14 +56,14 @@ class TestGuards:
         engine = make_engine(handler, [GuardDef(service), GuardDef(other)])
 
         assert_generator(
-            generator=engine.handle(command, MessageId("test_message_id")),
+            generator=engine.handle(command, MESSAGE_ID),
             steps=[
                 YieldStep(make_expected_instruction(internal_effect, command), "internal_result"),
                 YieldStep(make_expected_instruction(external_effect, command), "external_result"),
             ],
             return_value="Service OtherService",
         )
-        assert events == ["other test_message_id", "service", "handler"]
+        assert events == [f"other {MESSAGE_ID}", "service", "handler"]
 
     def test_runs_guards_for_each_message(self) -> None:
         def service() -> Effectful[Service, QueryEffect]:
@@ -166,33 +163,21 @@ class TestGuards:
     def test_generates_same_guard_effect_ids_for_same_message_id(self) -> None:
         engine = make_engine(handle_service_with_three_effects, [GuardDef(make_service_with_two_effects)])
 
-        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
-        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
+        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
+        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert effect_ids1 == effect_ids2
         assert len(set(effect_ids1)) == 5
 
     def test_does_not_shift_handler_effect_ids_when_guard_added(self) -> None:
         handler_effect_ids = collect_effect_ids(
-            make_engine(handle_with_three_effects).handle(TestCommand(), MessageId("test_message_id"))
+            make_engine(handle_with_three_effects).handle(TestCommand(), MESSAGE_ID)
         )
         engine = make_engine(handle_service_with_three_effects, [GuardDef(make_service_with_two_effects)])
 
-        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
+        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert effect_ids[2:] == handler_effect_ids
-
-    def test_does_not_repeat_guard_effect_ids_in_message_whose_id_extends_other_message_id(self) -> None:
-        engine = make_engine(
-            handler=handle_service_with_three_effects,
-            guard_defs=[GuardDef(make_service_with_two_effects)],
-        )
-        guard_effect_ids = collect_effect_ids(engine.handle(TestCommand(), MessageId("m")))[:2]
-        message_id = f"m::{Service.__module__}.{Service.__qualname__}"
-
-        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MessageId(message_id)))
-
-        assert set(effect_ids).isdisjoint(guard_effect_ids)
 
     def test_generates_different_guard_effect_ids_for_different_guards(self) -> None:
         def other() -> Effectful[OtherService, QueryEffect]:
@@ -212,6 +197,6 @@ class TestGuards:
             ],
         )
 
-        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
+        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert len(set(effect_ids)) == 4

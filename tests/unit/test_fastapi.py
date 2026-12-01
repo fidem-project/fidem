@@ -20,6 +20,7 @@ from fidem import (
     guard_input,
     query_handler,
 )
+from fidem.core._ids import message_id_from_key
 from fidem.ext.fastapi import Handle, handle_dependency, lifespan
 
 
@@ -183,10 +184,10 @@ class TestMessageId:
             pytest.param("/custom-header-memories", "X-Request-Id", id="custom header"),
         ],
     )
-    async def test_key_is_the_message_id(self, client: AsyncClient, path: str, header: str) -> None:
+    async def test_key_is_the_seed_of_the_message_id(self, client: AsyncClient, path: str, header: str) -> None:
         message_id = await message_id_of(client, path, {header: KEY})
 
-        assert message_id == KEY
+        assert message_id == message_id_from_key(KEY)
 
     async def test_requests_without_a_key_get_random_message_ids(self, client: AsyncClient) -> None:
         first = await message_id_of(client)

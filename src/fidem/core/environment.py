@@ -6,8 +6,8 @@ from functools import partial
 from inspect import iscoroutinefunction
 from types import TracebackType
 from typing import Any, ClassVar, Final, Self
-from uuid import uuid4
 
+from fidem.core._ids import message_id_from_key, new_message_id
 from fidem.core._validation import check_unique
 from fidem.core.di.core import DependencyKey, UnsupportedFunctionError
 from fidem.core.di.effects import (
@@ -83,13 +83,14 @@ class Environment(AbstractAsyncContextManager["Environment", None], ABC):
     ) -> ResultT:
         """Runs the operation of the command or the query and returns its result, the guards get the inputs.
 
-        Without `message_id` the operation gets a random one.
+        `message_id` is a client key, the seed of the message id of the operation: the same key gives the same
+        operation. Without it the operation gets a random message id, an empty one is a `ValueError`.
         """
         raise NotImplementedError
 
     @abstractmethod
     async def deliver(self, event: Event, handler: EventHandlerName, message_id: str) -> None:
-        """Runs the operation of one handler of the event, the message id identifies the delivery."""
+        """Runs the operation of one handler of the event, the message id of the delivery goes to it as is."""
         raise NotImplementedError
 
 
@@ -214,7 +215,7 @@ class EnvironmentImpl(Environment):
         *inputs: object,
         message_id: str | None = None,
     ) -> ResultT:
-        resolved_message_id = MessageId(uuid4().hex if message_id is None else message_id)
+        resolved_message_id = new_message_id() if message_id is None else message_id_from_key(message_id)
         return await self._run_message(
             message=message,
             message_id=resolved_message_id,

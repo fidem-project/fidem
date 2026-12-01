@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from fidem.core._ids import message_id_from_key
 from fidem.core.di.core import UnsupportedFunctionError
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime, ScopeClosedError
 from fidem.core.effects import Effect, Effectful
@@ -305,7 +306,7 @@ class TestEffectMiddlewares:
                 environment.handle(TestCommand(), message_id="message2"),
             )
 
-        assert results == ["message1", "message2"]
+        assert results == [message_id_from_key("message1"), message_id_from_key("message2")]
 
     async def test_resolves_message_dependency_once_when_middleware_calls_handler_concurrently(self) -> None:
         async def middleware(effect_call: EffectCall, call_next: CallNext) -> object:

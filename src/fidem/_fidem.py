@@ -115,7 +115,8 @@ class Fidem:
     ) -> ResultT:
         """Runs the operation of the command or the query and returns its result, the guards get the inputs.
 
-        Without `message_id` the operation gets a random one.
+        `message_id` is a client key, the seed of the message id of the operation: the same key gives the same
+        operation. Without it the operation gets a random message id, an empty one is a `ValueError`.
         """
         return await self._environment.handle(message, *inputs, message_id=message_id)
 

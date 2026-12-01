@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from fidem.core._ids import message_id_from_key
 from fidem.core.di.core import DependencyNotFoundError
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.effects import Effect, EffectId
@@ -50,7 +51,7 @@ class TestEffectHandlerDependencies:
         assert calls == [
             BuiltinDependencies(
                 message=command,
-                message_id=MessageId("test_message_id"),
+                message_id=message_id_from_key("test_message_id"),
                 effect=instruction.call.effect,
                 effect_id=instruction.call.effect_id,
             )
@@ -78,15 +79,17 @@ class TestEffectHandlerDependencies:
             await environment.handle(TestCommand(), message_id="message1")
             await environment.handle(TestCommand(), message_id="message2")
 
+        first = message_id_from_key("message1")
+        second = message_id_from_key("message2")
         assert events == [
-            "start message1",
+            f"start {first}",
             "handler",
             "handler",
-            "stop message1",
-            "start message2",
+            f"stop {first}",
+            f"start {second}",
             "handler",
             "handler",
-            "stop message2",
+            f"stop {second}",
         ]
         assert resources[0] is resources[1]
         assert resources[1] is not resources[2]

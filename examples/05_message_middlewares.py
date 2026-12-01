@@ -89,7 +89,7 @@ async def handle_fetch_rate(effect: FetchRateEffect, effect_id: EffectId) -> flo
 
 
 # ── Middlewares ───────────────────────────────────────────
-# A middleware is named after its function, and the name is the seed of the ids of its effects.
+# A middleware is named after its function, and the ids of its effects are derived from the name.
 # The cache returns a stored result without proceeding, the result is stored by an effect as well.
 @middleware
 def cache(message: Message[Any]) -> MessageMiddlewareEffectful[object]:

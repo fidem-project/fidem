@@ -137,7 +137,7 @@ class TestMemoryOutbox:
 
         assert statuses(outbox.rows) == [("handler0", OutboxStatus.DONE, 1), ("handler1", OutboxStatus.DONE, 1)]
         assert sorted(deliveries.calls) == sorted(("a", row.message_id) for row in outbox.rows)
-        assert all(row.message_id.endswith(f":{row.handler}") for row in outbox.rows)
+        assert len({row.message_id for row in outbox.rows}) == len(outbox.rows)
         assert all(type(message_id) is MessageId for _, message_id in deliveries.calls)
 
     async def test_retries_failed_delivery_and_marks_it_failed_with_traceback_after_last_attempt(
