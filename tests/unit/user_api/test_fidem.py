@@ -1,6 +1,7 @@
 from collections.abc import MutableSequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Final
 
 import pytest
 
@@ -44,6 +45,7 @@ from fidem.core import (
     StagedEventHandlerDef,
     UnsupportedFunctionError,
 )
+from fidem.core._ids import message_id_from_key
 from fidem.core.environment import CallNext
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import UnsupportedDefinitionError
@@ -113,6 +115,10 @@ def greet(command: GreetCommand, message_id: MessageId) -> StagedEffectful[str]:
     return f"{greeting} in {message_id}"
 
 
+REQUEST_KEY: Final = "request-1"
+REQUEST_MESSAGE_ID: Final = message_id_from_key(REQUEST_KEY)
+
+
 @query_handler
 def get_greeting(query: GreetQuery) -> QueryEffectful[str]:
     return (yield from GreetingEffect(query.name))
@@ -130,9 +136,9 @@ def make_outbox() -> MemoryOutbox:
 class TestHandle:
     async def test_runs_command_with_message_id(self) -> None:
         async with Fidem(definitions=[greet, handle_greeting]) as fidem:
-            result = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert result == "hello, Alice in request-1"
+        assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_runs_query(self) -> None:
         async with Fidem(definitions=[get_greeting, handle_greeting]) as fidem:
@@ -256,15 +262,15 @@ class TestDefinitions:
             return f"hi, {effect.name}"
 
         async with Fidem(definitions=[greet, EffectDef("greeting", GreetingEffect, greet_in_core)]) as fidem:
-            result = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert result == "hi, Alice in request-1"
+        assert result == f"hi, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_counts_declaration_given_twice_once(self) -> None:
         async with Fidem(definitions=[greet, greet, handle_greeting]) as fidem:
-            result = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert result == "hello, Alice in request-1"
+        assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_merges_handlers_of_one_event(self) -> None:
         calls = Calls()
@@ -326,15 +332,15 @@ class TestDefinitions:
 class TestBundle:
     async def test_adds_contents_of_bundles_nested_in_each_other(self) -> None:
         async with Fidem(definitions=[Bundle(greet, Bundle(handle_greeting))]) as fidem:
-            result = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert result == "hello, Alice in request-1"
+        assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_counts_definition_given_in_bundle_and_by_itself_once(self) -> None:
         async with Fidem(definitions=[Bundle(greet, handle_greeting), greet]) as fidem:
-            result = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert result == "hello, Alice in request-1"
+        assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
 
 class TestModules:
@@ -347,9 +353,9 @@ class TestModules:
     async def test_adds_discovered_definitions_to_given_ones(self) -> None:
         async with Fidem(modules=[app], definitions=[greet, handle_greeting]) as fidem:
             charged = await fidem.handle(ChargeCommand(10))
-            greeted = await fidem.handle(GreetCommand("Alice"), message_id="request-1")
+            greeted = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
-        assert (charged, greeted) == ("charged 10", "hello, Alice in request-1")
+        assert (charged, greeted) == ("charged 10", f"hello, Alice in {REQUEST_MESSAGE_ID}")
 
 
 class TestMiddlewares:

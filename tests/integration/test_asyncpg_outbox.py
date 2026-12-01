@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from asyncpg import Connection, InvalidTextRepresentationError, Pool, Record, UniqueViolationError
 
+from fidem.core._ids import delivery_message_id, message_id_from_key
 from fidem.core.di.effects import EffectDependencyDef
 from fidem.core.effects import DatabaseWriteEffect
 from fidem.core.environment import EffectDef, EnvironmentImpl
@@ -145,17 +146,18 @@ class TestWriteOutbox:
             return save_item(item_id)
 
         item_id = uuid4().hex
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
         environment = make_environment(outbox_pool, [AtomicCommandDef("test", TestCommand, handler)])
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
 
         rows = await fetch_rows(outbox_pool, message_id)
         event_id = rows[0]["event_id"]
         assert [dict(row) for row in rows] == [
             {
-                "id": f"{event_id}:{handler}",
+                "id": delivery_message_id(event_id, handler),
                 "event_id": event_id,
                 "handler": handler,
                 "event_name": "test.item_saved",
@@ -182,12 +184,13 @@ class TestWriteOutbox:
             return save_item(item_id, fail=True)
 
         item_id = uuid4().hex
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
         environment = make_environment(outbox_pool, [AtomicCommandDef("test", TestCommand, handler)])
 
         async with environment:
             with pytest.raises(ValueError, match="effect_error"):
-                await environment.handle(TestCommand(), message_id=message_id)
+                await environment.handle(TestCommand(), message_id=key)
 
         assert await fetch_rows(outbox_pool, message_id) == []
 
@@ -196,12 +199,13 @@ class TestWriteOutbox:
             yield from ItemSaved(item_id)
 
         item_id = uuid4().hex
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
         environment = make_environment(outbox_pool, [StagedCommandDef("test", TestCommand, handler)])
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
+            await environment.handle(TestCommand(), message_id=key)
 
         rows = await fetch_rows(outbox_pool, message_id)
         assert [(row["handler"], row["item_id"]) for row in rows] == [("audit", item_id), ("notify", item_id)]

@@ -97,6 +97,10 @@ def handle_with_three_effects() -> Effectful[
     return "command_result"
 
 
+def handle_service_with_three_effects(service: Service) -> Effectful[str, Effect[Any]]:
+    return (yield from handle_with_three_effects())
+
+
 def collect_effect_ids(execution_plan: ExecutionPlan[Any]) -> Sequence[str]:
     return [instruction.call.effect_id for instruction in collect_effects(execution_plan)]
 
@@ -143,7 +147,7 @@ def assert_runs_in_transaction(
 
 def make_expected_instruction(effect: HandledEffect[Any], message: Message[Any]) -> CallEffectHandlerInstruction[Any]:
     effect_call = EffectCall(
-        message_id=MessageId("test_message_id"),
+        message_id=MESSAGE_ID,
         message=message,
         effect_id=ANY,
         effect=effect,
@@ -151,4 +155,5 @@ def make_expected_instruction(effect: HandledEffect[Any], message: Message[Any])
     return CallEffectHandlerInstruction(call=effect_call)
 
 
-MESSAGE_ID = MessageId("test_message_id")
+MESSAGE_ID = MessageId("5a1d4c1e-0b6f-4f0e-9d5b-2a8c7e3f1b40")
+OTHER_MESSAGE_ID = MessageId("c3e8b2a7-9f14-4d6a-8b0e-71f5d2c9a6e3")

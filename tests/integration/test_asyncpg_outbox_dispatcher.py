@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from asyncpg import Pool, Record
 
+from fidem.core._ids import message_id_from_key
 from fidem.core.di.effects import EffectDependencyDef
 from fidem.core.effects import InternalEffect
 from fidem.core.environment import EffectDef, EnvironmentImpl
@@ -143,12 +144,13 @@ class TestAsyncpgOutboxDispatcher:
     async def test_delivers_event_on_notification_without_waiting_for_poll(self, outbox_pool: Pool) -> None:
         work = Work()
         environment = make_environment(outbox_pool, work, OutboxDispatcherOptions(poll_interval=timedelta(minutes=1)))
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
             # The first take of the dispatcher would find the row without a notification.
             await sleep(0.2)
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             row = await wait_for_status(outbox_pool, message_id, "done")
 
         assert work.values == ["published"]
@@ -159,10 +161,11 @@ class TestAsyncpgOutboxDispatcher:
         work = Work()
         options = OutboxDispatcherOptions(poll_interval=timedelta(milliseconds=50))
         environment = make_environment(outbox_pool, work, options, notify=False)
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             await wait_for_status(outbox_pool, message_id, "done")
 
         assert work.values == ["published"]
@@ -171,10 +174,11 @@ class TestAsyncpgOutboxDispatcher:
         work = Work(errors=[ValueError("work_error")])
         options = OutboxDispatcherOptions(retry_policy=RetryPolicy(initial_delay=timedelta(hours=1)))
         environment = make_environment(outbox_pool, work, options)
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             row = await wait_for_delivery(outbox_pool, message_id, lambda row: row["last_error"] is not None)
 
         assert (row["status"], row["attempts"], row["available_now"]) == ("pending", 1, False)
@@ -187,12 +191,13 @@ class TestAsyncpgOutboxDispatcher:
             poll_interval=timedelta(minutes=1),
         )
         environment = make_environment(outbox_pool, work, options)
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
             # The first take of the dispatcher would find the row without a notification.
             await sleep(0.2)
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             row = await wait_for_status(outbox_pool, message_id, "done")
 
         assert row["attempts"] == 2
@@ -231,10 +236,11 @@ class TestAsyncpgOutboxDispatcher:
             work=work,
             options=OutboxDispatcherOptions(retry_policy=RetryPolicy(max_attempts=1)),
         )
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             row = await wait_for_status(outbox_pool, message_id, "failed")
 
         assert row["attempts"] == 1
@@ -243,10 +249,11 @@ class TestAsyncpgOutboxDispatcher:
     async def test_releases_delivery_cancelled_on_stop_without_counting_its_attempt(self, outbox_pool: Pool) -> None:
         work = Work(gate=AsyncioEvent())
         environment = make_environment(outbox_pool, work, OutboxDispatcherOptions(stop_timeout=timedelta(0)))
-        message_id = uuid4().hex
+        key = uuid4().hex
+        message_id = message_id_from_key(key)
 
         async with environment:
-            await environment.handle(TestCommand(), message_id=message_id)
+            await environment.handle(TestCommand(), message_id=key)
             async with timeout(5):
                 await work.started.wait()
 

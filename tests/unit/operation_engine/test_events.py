@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from fidem.core._ids import delivery_message_id
 from fidem.core.di.core import DependencyNotFoundError, UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
@@ -184,7 +185,7 @@ class TestEvents:
                 event=event,
             ),
         )
-        assert outbox_event.handler_message_id("first") == f"{outbox_event.event_id}:first"
+        assert outbox_event.handler_message_id("first") == delivery_message_id(outbox_event.event_id, "first")
 
     def test_takes_event_id_from_effect_ids_in_place_of_event(self) -> None:
         def handler() -> StagedEffectful[None, TestEvent]:
@@ -416,10 +417,16 @@ class TestDeliver:
             ],
         )
 
-        effects = collect_effects(engine.deliver(TestEvent(), "test", MessageId("event:test")))
+        effects = collect_effects(engine.deliver(TestEvent(), "test", MESSAGE_ID))
 
         assert isinstance(effects[0].call.effect, WriteOutboxEffect)
-        assert [outbox_event.source_message_id for outbox_event in effects[0].call.effect.events] == ["event:test"]
+        assert [outbox_event.source_message_id for outbox_event in effects[0].call.effect.events] == [MESSAGE_ID]
+
+    def test_raises_value_error_when_message_id_of_delivery_is_not_uuid(self) -> None:
+        engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
+
+        with pytest.raises(ValueError, match="not a UUID"):
+            run_plan(engine.deliver(TestEvent(), "first", MessageId("event:first")))
 
     def test_raises_event_not_defined_error_when_delivers_undefined_event(self) -> None:
         engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)

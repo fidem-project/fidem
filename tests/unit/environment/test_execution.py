@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from fidem.core._ids import message_id_from_key
 from fidem.core.effects import Effect, Effectful, EffectId
 from fidem.core.environment import EffectDef, EffectNotDefinedError, EnvironmentImpl
 from fidem.core.guards import GuardDef
@@ -34,7 +35,7 @@ class TestHandle:
 
         operation_engine_mock.handle.assert_called_once_with(
             message=command,
-            message_id=MessageId("test_message_id"),
+            message_id=message_id_from_key("test_message_id"),
             inputs=("first_input", "second_input"),
         )
 
@@ -46,6 +47,15 @@ class TestHandle:
             await environment.handle(TestCommand(), message_id=message_id)
 
         assert type(operation_engine_mock.handle.call_args.kwargs["message_id"]) is MessageId
+
+    async def test_raises_value_error_and_runs_nothing_when_message_id_is_empty(self) -> None:
+        operation_engine_mock = make_operation_engine_mock(GeneratorFunctionStub())
+
+        async with EnvironmentImpl(operation_engine=operation_engine_mock) as environment:
+            with pytest.raises(ValueError, match="empty"):
+                await environment.handle(TestCommand(), message_id="")
+
+        operation_engine_mock.handle.assert_not_called()
 
     async def test_passes_same_message_id_into_operation_engine_and_effect_handler(self) -> None:
         async def handler(message_id: MessageId) -> None:
@@ -262,4 +272,4 @@ class TestGuards:
         async with environment:
             result = await environment.handle(TestCommand(), message_id="test_message_id")
 
-        assert result == "test_message_id effect_result"
+        assert result == f"{message_id_from_key('test_message_id')} effect_result"

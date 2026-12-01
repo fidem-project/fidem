@@ -68,7 +68,7 @@ class TestMessageMiddlewares:
             middleware_defs=[MessageMiddlewareDef("test", middleware)],
         )
 
-        assert run(engine.handle(message, MESSAGE_ID)) == "test_message_id True Service command_result"
+        assert run(engine.handle(message, MESSAGE_ID)) == f"{MESSAGE_ID} True Service command_result"
 
     def test_yields_call_effect_handler_instruction_when_middleware_yields_write_effect(self) -> None:
         def middleware() -> MessageMiddlewareEffectful[object]:
@@ -85,7 +85,7 @@ class TestMessageMiddlewares:
         engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
 
         assert_generator(
-            generator=engine.handle(command, MessageId("test_message_id")),
+            generator=engine.handle(command, MESSAGE_ID),
             steps=[YieldStep(make_expected_instruction(effect, command), "effect_result")],
             return_value="command_result",
         )

@@ -50,6 +50,7 @@ from tests.messages import TestCommand, TestEvent
 from tests.transactions import read_transaction, write_transaction
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
+    OTHER_MESSAGE_ID,
     Service,
     assert_runs_in_transaction,
     collect_effect_ids,
@@ -86,10 +87,10 @@ class TestExecuteEphemeral:
         engine = make_engine(handler)
 
         assert_generator(
-            generator=engine.handle(command, MessageId("test_message_id")),
+            generator=engine.handle(command, MESSAGE_ID),
             return_value="command_result",
         )
-        assert calls == [HandlerCall(message_id=MessageId("test_message_id"), command=command)]
+        assert calls == [HandlerCall(message_id=MESSAGE_ID, command=command)]
 
     @pytest.mark.parametrize(
         argnames="effect",
@@ -108,7 +109,7 @@ class TestExecuteEphemeral:
         engine = make_engine(handler)
 
         assert_generator(
-            generator=engine.handle(command, MessageId("test_message_id")),
+            generator=engine.handle(command, MESSAGE_ID),
             steps=[YieldStep(make_expected_instruction(effect, command), "effect_result")],
             return_value="command_result effect_result",
         )
@@ -166,23 +167,23 @@ class TestExecuteEphemeral:
     def test_generates_same_effect_ids_for_same_message_id(self) -> None:
         engine = make_engine(handle_with_three_effects)
 
-        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
-        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
+        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
+        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert effect_ids1 == effect_ids2
 
     def test_generates_unique_effect_ids_within_command(self) -> None:
         engine = make_engine(handle_with_three_effects)
 
-        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id")))
+        effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert len(set(effect_ids)) == 3
 
     def test_generates_different_effect_ids_for_different_message_ids(self) -> None:
         engine = make_engine(handle_with_three_effects)
 
-        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id1")))
-        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MessageId("test_message_id2")))
+        effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
+        effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), OTHER_MESSAGE_ID))
 
         assert set(effect_ids1).isdisjoint(effect_ids2)
 

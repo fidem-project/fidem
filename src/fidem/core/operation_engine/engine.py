@@ -1,9 +1,10 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, MutableSequence, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from random import Random
 from typing import Any, Final, Self
+from uuid import UUID
 
+from fidem.core._ids import HANDLER_STREAM, EffectIdStream, guard_stream, middleware_stream, parse_message_id
 from fidem.core._validation import check_unique
 from fidem.core.di.core import DependencyKey, make_message_dependencies
 from fidem.core.effects import (
@@ -75,31 +76,18 @@ class _EngineError(Exception):
         self.error: Final[Exception] = error
 
 
-class _EffectIdGenerator:
-    """Generates deterministic effect ids and seeds lazily because seeding is costly and many guards yield nothing."""
-
-    def __init__(self, seed: str) -> None:
-        self._seed: str = seed
-        self._random: Random | None = None
-
-    def __call__(self) -> EffectId:
-        if self._random is None:
-            self._random = Random(self._seed)  # noqa: S311 - determinism is required, not cryptographic strength
-        return EffectId(self._random.randbytes(16).hex())
-
-
 @dataclass(frozen=True, slots=True)
 class _PreparedGuard:
     step: GuardResolutionStep
-    seed: str
-    """Identifies the guard in the seed of the ids of its effects."""
+    stream: str
+    """Names the stream of the ids of the guard effects."""
 
 
 @dataclass(frozen=True, slots=True)
 class _PreparedMiddleware:
     middleware: GuardedFunction
-    seed: str
-    """Identifies the middleware in the seed of the ids of its effects."""
+    stream: str
+    """Names the stream of the ids of the middleware effects."""
 
 
 type _AnyMessageDef = CommandDef[Any] | QueryDef[Any] | AnyEventHandlerDef
@@ -130,8 +118,12 @@ class _Execution:
     message: Message[Any]
     message_id: MessageId
     values: GuardValues
-    seed: str
+    message_uuid: UUID
     declared_events: Mapping[type[Message[Any]], _PreparedEvent]
+
+    def effect_ids(self, stream: str) -> EffectIdStream:
+        """The ids of the effects of the stream of this run."""
+        return EffectIdStream(self.message_uuid, stream)
 
 
 type _EventBuffer = MutableSequence[OutboxEvent]
@@ -295,10 +287,11 @@ class OperationEngineImpl(OperationEngine):
         return _PreparedMessage(
             message_def=message_def,
             guards=tuple(
-                _PreparedGuard(step=step, seed=self._make_guard_seed(step.provider.key)) for step in guards.steps
+                _PreparedGuard(step=step, stream=guard_stream(step.provider.key.name, step.provider.key.type))
+                for step in guards.steps
             ),
             middlewares=tuple(
-                _PreparedMiddleware(middleware=middleware, seed=f"#middleware:{middleware_def.name}")
+                _PreparedMiddleware(middleware=middleware, stream=middleware_stream(middleware_def.name))
                 for middleware_def, middleware in zip(middleware_defs, guards.functions[:-1], strict=True)
             ),
             handler=guards.functions[-1],
@@ -318,13 +311,6 @@ class OperationEngineImpl(OperationEngine):
                 for handler_def in event_def.handler_defs
             },
         )
-
-    @staticmethod
-    def _make_guard_seed(key: DependencyKey) -> str:
-        dependency_type = key.type
-        if isinstance(dependency_type, type):
-            return f":{key.name}:{dependency_type.__module__}.{dependency_type.__qualname__}"
-        return f":{key.name}:{dependency_type!r}"
 
     @property
     def event_defs(self) -> Collection[EventDef[Any]]:
@@ -384,8 +370,7 @@ class OperationEngineImpl(OperationEngine):
             message=message,
             message_id=message_id,
             values=values,
-            # The length prefix keeps the seeds of different messages apart whatever their ids are.
-            seed=f"{len(message_id)}:{message_id}",
+            message_uuid=parse_message_id(message_id),
             declared_events=self._type_to_event,
         )
 
@@ -408,7 +393,7 @@ def _run_guards(guards: Sequence[_PreparedGuard], execution: _Execution) -> Exec
         planner = _EffectPlanner(
             execution=execution,
             allowed_effect_types=QUERY_EFFECT_TYPES,
-            generate_effect_id=_EffectIdGenerator(execution.seed + guard.seed),
+            generate_effect_id=execution.effect_ids(guard.stream),
         )
         yield from _run(guard.step.run(execution.values), planner)
 
@@ -421,7 +406,7 @@ def _run_middleware(
     planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=_ANY_EFFECT_TYPES,
-        generate_effect_id=_EffectIdGenerator(execution.seed + middleware.seed),
+        generate_effect_id=execution.effect_ids(middleware.stream),
         proceed=run_inner,
     )
     return (yield from _run(middleware.middleware.call(execution.values), planner))
@@ -446,7 +431,7 @@ def _run_query_handler(handler: GuardedFunction, execution: _Execution) -> Execu
     planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=QUERY_EFFECT_TYPES,
-        generate_effect_id=_EffectIdGenerator(execution.seed),
+        generate_effect_id=execution.effect_ids(HANDLER_STREAM),
     )
     return (yield from _run(handler.call(execution.values), planner))
 
@@ -455,7 +440,7 @@ def _run_staged_handler(handler: GuardedFunction, execution: _Execution) -> Exec
     planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=_ANY_EFFECT_TYPES,
-        generate_effect_id=_EffectIdGenerator(execution.seed),
+        generate_effect_id=execution.effect_ids(HANDLER_STREAM),
     )
     # Each run buffers its own events, so a failed run publishes nothing.
     return _run_writing_events(lambda planner: _run(handler.call(execution.values), planner), planner)
@@ -466,7 +451,7 @@ def _run_atomic_handler(handler: GuardedFunction, execution: _Execution) -> Exec
     read_planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=QUERY_EFFECT_TYPES,
-        generate_effect_id=_EffectIdGenerator(execution.seed),
+        generate_effect_id=execution.effect_ids(HANDLER_STREAM),
     )
     write = yield from _run(handler.call(execution.values), read_planner)
     if isinstance(write, DatabaseWriteEffect):

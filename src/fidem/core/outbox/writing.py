@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from fidem.core._ids import delivery_message_id
 from fidem.core.effects import DatabaseWriteEffect, EffectId, EffectName
 from fidem.core.messages import Event, EventHandlerName, MessageId, MessageName, MessageVersion
 
@@ -23,9 +24,9 @@ class OutboxEvent:
     handlers: Sequence[EventHandlerName]
     event: Event
 
-    def handler_message_id(self, handler: EventHandlerName) -> str:
+    def handler_message_id(self, handler: EventHandlerName) -> MessageId:
         """The message id of the operation of the handler, which also identifies the delivery."""
-        return f"{self.event_id}:{handler}"
+        return delivery_message_id(self.event_id, handler)
 
 
 @dataclass(frozen=True, slots=True)

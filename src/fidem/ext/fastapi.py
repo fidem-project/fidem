@@ -58,7 +58,7 @@ def handle_dependency(
     Each of `inputs` is a FastAPI dependency that returns a guard input, such as a token from a header. All inputs
     go to every message, the operations that need none ignore them.
 
-    The idempotency header is the message id as is, so a retry with the same key runs as the same operation.
+    The idempotency header is the seed of the message id, so a retry with the same key runs as the same operation.
     The client keeps the key globally unique, for example a UUID: another request with the same key, even from
     another client, repeats the operation of the key. A request without the header gets a random message id,
     an empty header gets 422.
