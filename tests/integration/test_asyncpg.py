@@ -257,7 +257,7 @@ class TestTransactions:
         await pool.execute("INSERT INTO items (id, value) VALUES ($1, 'initial')", item_id)
         environment = make_environment(
             pool=pool,
-            query_defs=[QueryDef(TestQuery, handler)],
+            query_defs=[QueryDef("test_query", TestQuery, handler)],
             connection_def=connection_def,
         )
 
@@ -276,7 +276,7 @@ class TestTransactions:
             yield from save_item()
 
         item_id = uuid4().hex
-        environment = make_environment(pool, query_defs=[QueryDef(TestQuery, handler)])
+        environment = make_environment(pool, query_defs=[QueryDef("test_query", TestQuery, handler)])
 
         async with environment:
             with pytest.raises(ReadOnlySQLTransactionError):
@@ -330,7 +330,9 @@ class TestTransactionOptions:
         def handler() -> QueryEffectful[TransactionState]:
             return (yield from ReadTransactionStateEffect())
 
-        environment = make_environment(pool, query_defs=[QueryDef(TestQuery, handler)], connection_def=connection_def)
+        environment = make_environment(
+            pool, query_defs=[QueryDef("test_query", TestQuery, handler)], connection_def=connection_def
+        )
 
         async with environment:
             result = await environment.handle(TestQuery())
@@ -385,7 +387,7 @@ class TestTransactionOptions:
     ) -> None:
         environment = make_environment(
             pool=pool,
-            query_defs=[QueryDef(TestQuery, get_state_in_read_transaction)],
+            query_defs=[QueryDef("test_query", TestQuery, get_state_in_read_transaction)],
             connection_def=connection_def,
         )
 

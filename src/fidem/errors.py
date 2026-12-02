@@ -24,7 +24,7 @@ class AlreadyDeclaredError(Error):
 
 
 class UndeclaredClassError(Error):
-    """A handler handles a command, an event or an effect whose class has no `@command`, `@event` or `@effect`."""
+    """A handler handles a message or an effect whose class has no `@command`, `@query`, `@event` or `@effect`."""
 
     def __init__(self, function: Callable[..., object], handled_type: type[Any]) -> None:
         super().__init__(function, handled_type)

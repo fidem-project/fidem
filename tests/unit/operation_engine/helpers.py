@@ -75,6 +75,7 @@ def make_query_engine(
     return OperationEngineImpl(
         query_defs=[
             QueryDef(
+                name="test_query",
                 message_type=TestQuery,
                 handler=handler,  # pyright: ignore[reportArgumentType] - query tests also check what the handler type forbids
                 middleware_defs=query_middleware_defs,

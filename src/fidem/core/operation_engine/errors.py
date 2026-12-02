@@ -6,18 +6,16 @@ from fidem.core.errors import Error
 from fidem.core.messages import Event, EventHandlerName, Message
 from fidem.core.operation_engine.definitions import (
     AnyEventHandlerDef,
-    CommandDef,
     EventDef,
+    MessageDef,
     MessageMiddlewareDef,
-    QueryDef,
 )
 
 __all__ = [
-    "DuplicateCommandDefError",
     "DuplicateEventDefError",
     "DuplicateEventHandlerDefError",
+    "DuplicateMessageDefError",
     "DuplicateMessageMiddlewareDefError",
-    "DuplicateQueryDefError",
     "EventHandlerNotDefinedError",
     "EventNotDefinedError",
     "MessageNotDefinedError",
@@ -27,14 +25,11 @@ __all__ = [
 ]
 
 
-class DuplicateCommandDefError(Error):
-    def __init__(self, command_defs: Collection[CommandDef[Any]]) -> None:
-        super().__init__(command_defs)
+class DuplicateMessageDefError(Error):
+    """Commands and queries have the same type or the same name."""
 
-
-class DuplicateQueryDefError(Error):
-    def __init__(self, query_defs: Collection[QueryDef[Any]]) -> None:
-        super().__init__(query_defs)
+    def __init__(self, message_defs: Collection[MessageDef[Any]]) -> None:
+        super().__init__(message_defs)
 
 
 class DuplicateEventDefError(Error):

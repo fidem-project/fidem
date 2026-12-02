@@ -34,6 +34,7 @@ from fidem import (
     guard,
     guard_input,
     middleware,
+    query,
     query_handler,
 )
 from fidem._decorators import declared_definition, effect_middleware_def, is_declared, message_middleware_def
@@ -73,6 +74,7 @@ class SavedEvent(Event):
     value: str
 
 
+@query("get", version=2)
 @dataclass(frozen=True, slots=True)
 class GetQuery(Query[str]):
     pass
@@ -475,10 +477,27 @@ class TestQueryHandler:
             raise NotImplementedError
 
         assert declared_definition(get) == QueryDef(
+            name="get",
             message_type=GetQuery,
             handler=get,
+            version=2,
             middleware_defs=(MessageMiddlewareDef(name="logging_middleware", middleware=logging_middleware),),
         )
+
+    def test_raises_undeclared_class_error_when_query_class_has_no_query_decorator(self) -> None:
+        @dataclass(frozen=True, slots=True)
+        class UndeclaredQuery(Query[str]):
+            pass
+
+        @query_handler
+        def get(query: UndeclaredQuery) -> QueryEffectful[str]:
+            yield from ()
+            raise NotImplementedError
+
+        with pytest.raises(UndeclaredClassError) as exc_info:
+            declared_definition(get)
+
+        assert exc_info.value.args == (get, UndeclaredQuery)
 
 
 class TestEventHandler:

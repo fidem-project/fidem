@@ -18,6 +18,7 @@ from fidem import (
     command_handler,
     guard,
     guard_input,
+    query,
     query_handler,
 )
 from fidem.core._ids import message_id_from_key
@@ -68,6 +69,7 @@ def remember(command: RememberCommand, message_id: MessageId) -> str:
     return message_id
 
 
+@query("ping")
 @dataclass(frozen=True, slots=True)
 class PingQuery(Query[str]):
     pass

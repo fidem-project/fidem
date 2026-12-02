@@ -33,6 +33,7 @@ from fidem import (
     effect_handler,
     event,
     event_handler,
+    query,
     query_handler,
 )
 
@@ -69,6 +70,7 @@ class Delivery:
     attempts: int
 
 
+@query("get_deliveries")
 @dataclass(frozen=True, slots=True)
 class GetDeliveriesQuery(Query[Sequence[Delivery]]):
     pass

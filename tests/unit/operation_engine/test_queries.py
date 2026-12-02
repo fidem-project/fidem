@@ -5,14 +5,20 @@ import pytest
 
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageId, QueryEffect, QueryEffectful
-from fidem.core.operation_engine.definitions import MessageMiddlewareDef, MessageMiddlewareEffectful, Proceed, QueryDef
+from fidem.core.messages import MessageId, Query, QueryEffect, QueryEffectful
+from fidem.core.operation_engine.definitions import (
+    MessageMiddlewareDef,
+    MessageMiddlewareEffectful,
+    Proceed,
+    QueryDef,
+    StagedCommandDef,
+)
 from fidem.core.operation_engine.engine import OperationEngineImpl
-from fidem.core.operation_engine.errors import DuplicateQueryDefError, MessageNotDefinedError, UnsupportedEffectError
+from fidem.core.operation_engine.errors import DuplicateMessageDefError, MessageNotDefinedError, UnsupportedEffectError
 from fidem.core.testing import YieldStep, assert_generator
 from tests.effects import TestControlEffect, TestDatabaseWriteEffect, TestExternalReadEffect, TestExternalWriteEffect
 from tests.ids import type_name
-from tests.messages import TestQuery
+from tests.messages import TestCommand, TestQuery
 from tests.stubs import run
 from tests.transactions import write_transaction
 from tests.unit.operation_engine.helpers import (
@@ -136,10 +142,30 @@ class TestExecuteQuery:
 
         assert exc_info.value.args == (OtherQuery,)
 
-    def test_raises_duplicate_query_def_error_when_define_queries_with_same_type(self) -> None:
-        query_defs = [QueryDef(TestQuery, handle_query), QueryDef(TestQuery, handle_query)]
+    def test_raises_duplicate_message_def_error_when_define_queries_with_same_type(self) -> None:
+        query_defs = [QueryDef("first", TestQuery, handle_query), QueryDef("second", TestQuery, handle_query)]
 
-        with pytest.raises(DuplicateQueryDefError) as exc_info:
+        with pytest.raises(DuplicateMessageDefError) as exc_info:
             OperationEngineImpl(query_defs=query_defs)
 
         assert exc_info.value.args == (query_defs,)
+
+    def test_raises_duplicate_message_def_error_when_define_queries_with_same_name(self) -> None:
+        class OtherQuery(Query[str]):
+            pass
+
+        query_defs = [QueryDef("test", TestQuery, handle_query), QueryDef("test", OtherQuery, handle_query)]
+
+        with pytest.raises(DuplicateMessageDefError) as exc_info:
+            OperationEngineImpl(query_defs=query_defs)
+
+        assert exc_info.value.args == (query_defs,)
+
+    def test_raises_duplicate_message_def_error_when_command_and_query_have_same_name(self) -> None:
+        command_def = StagedCommandDef("test", TestCommand, handle_query)
+        query_def = QueryDef("test", TestQuery, handle_query)
+
+        with pytest.raises(DuplicateMessageDefError) as exc_info:
+            OperationEngineImpl(command_defs=[command_def], query_defs=[query_def])
+
+        assert exc_info.value.args == ([command_def, query_def],)

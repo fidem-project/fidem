@@ -28,6 +28,7 @@ from fidem.core.operation_engine.definitions import (
     EventDef,
     EventHandlerDef,
     ExecutionMode,
+    MessageDef,
     MessageMiddlewareDef,
     Proceed,
     QueryDef,
@@ -35,11 +36,10 @@ from fidem.core.operation_engine.definitions import (
     StagedEventHandlerDef,
 )
 from fidem.core.operation_engine.errors import (
-    DuplicateCommandDefError,
     DuplicateEventDefError,
     DuplicateEventHandlerDefError,
+    DuplicateMessageDefError,
     DuplicateMessageMiddlewareDefError,
-    DuplicateQueryDefError,
     EventHandlerNotDefinedError,
     EventNotDefinedError,
     MessageNotDefinedError,
@@ -91,7 +91,7 @@ class _PreparedMiddleware:
     """Names the stream of the ids of the middleware effects."""
 
 
-type _AnyMessageDef = CommandDef[Any] | QueryDef[Any] | AnyEventHandlerDef
+type _AnyMessageDef = MessageDef[Any] | AnyEventHandlerDef
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,35 +236,32 @@ class OperationEngineImpl(OperationEngine):
         guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
         middleware_defs: Sequence[MessageMiddlewareDef] = (),
     ) -> None:
+        message_defs = (*command_defs, *query_defs)
         self._check_middleware_defs(middleware_defs)
-        type_to_command_def = self._make_type_to_def(command_defs, DuplicateCommandDefError)
-        type_to_query_def = self._make_type_to_def(query_defs, DuplicateQueryDefError)
+        self._check_message_defs(message_defs)
         self._check_event_defs(event_defs)
         self._check_event_types(command_defs, event_defs)
         self._event_defs: Collection[EventDef[Any]] = tuple(event_defs)
         self._guard_container: GuardContainer = GuardContainer(
             guard_defs=guard_defs,
             message_types=(
-                *type_to_command_def,
-                *type_to_query_def,
+                *(message_def.message_type for message_def in message_defs),
                 *(event_def.event_type for event_def in event_defs),
             ),
         )
         self._type_to_event: Mapping[type[Message[Any]], _PreparedEvent] = {
             event_def.event_type: self._prepare_event(event_def, middleware_defs) for event_def in event_defs
         }
-        self._type_to_message: Mapping[type[Message[Any]], _PreparedMessage[CommandDef[Any] | QueryDef[Any]]] = {
-            message_type: self._prepare_message(message_type, message_def, middleware_defs)
-            for message_type, message_def in (*type_to_command_def.items(), *type_to_query_def.items())
+        self._type_to_message: Mapping[type[Message[Any]], _PreparedMessage[MessageDef[Any]]] = {
+            message_def.message_type: self._prepare_message(message_def.message_type, message_def, middleware_defs)
+            for message_def in message_defs
         }
 
     @staticmethod
-    def _make_type_to_def[MessageDefT: CommandDef[Any] | QueryDef[Any]](
-        message_defs: Collection[MessageDefT],
-        duplicate_error_type: Callable[[Sequence[MessageDefT]], Exception],
-    ) -> Mapping[type[Message[Any]], MessageDefT]:
-        check_unique(message_defs, lambda message_def: message_def.message_type, duplicate_error_type)
-        return {message_def.message_type: message_def for message_def in message_defs}
+    def _check_message_defs(message_defs: Collection[MessageDef[Any]]) -> None:
+        # Commands and queries are executed by one `handle` and addressed by name from outside the process.
+        check_unique(message_defs, lambda message_def: message_def.message_type, DuplicateMessageDefError)
+        check_unique(message_defs, lambda message_def: message_def.name, DuplicateMessageDefError)
 
     @staticmethod
     def _check_middleware_defs(middleware_defs: Collection[MessageMiddlewareDef]) -> None:

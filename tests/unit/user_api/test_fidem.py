@@ -34,6 +34,7 @@ from fidem import (
     guard_input,
     instance,
     middleware,
+    query,
     query_handler,
 )
 from fidem.core import (
@@ -60,6 +61,7 @@ class GreetCommand(Command[str]):
     name: str
 
 
+@query("greet_query")
 @dataclass(frozen=True, slots=True)
 class GreetQuery(Query[str]):
     name: str

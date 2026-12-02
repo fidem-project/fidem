@@ -25,6 +25,7 @@ __all__ = [
     "EventDef",
     "EventHandlerDef",
     "ExecutionMode",
+    "MessageDef",
     "MessageMiddleware",
     "MessageMiddlewareDef",
     "MessageMiddlewareEffect",
@@ -92,12 +93,18 @@ type CommandDef[ResultT] = StagedCommandDef[ResultT] | AtomicCommandDef[ResultT]
 
 @dataclass(frozen=True, slots=True)
 class QueryDef[ResultT]:
-    """A query has no name: it is never serialized, and its type tells it from the others."""
-
+    name: MessageName
+    """A stable name the query is addressed by from outside the process."""
     message_type: type[Query[ResultT]]
     handler: QueryHandler[ResultT]
+    version: MessageVersion = 1
+    """The version of the query, it changes when the query changes incompatibly."""
     middleware_defs: Sequence[MessageMiddlewareDef] | None = None
     """Replace the engine middlewares, `None` keeps them."""
+
+
+type MessageDef[ResultT] = CommandDef[ResultT] | QueryDef[ResultT]
+"""A command or a query, they share the names."""
 
 
 @dataclass(frozen=True, slots=True)
