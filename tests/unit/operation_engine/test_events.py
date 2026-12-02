@@ -1,4 +1,4 @@
-from collections.abc import MutableSequence, Sequence
+from collections.abc import Callable, MutableSequence, Sequence
 from typing import Any
 
 import pytest
@@ -7,7 +7,15 @@ from fidem.core._ids import delivery_message_id
 from fidem.core.di.core import DependencyNotFoundError, UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
-from fidem.core.messages import AtomicEffectful, Event, MessageId, QueryEffect, StagedEffectful, StagedHandler
+from fidem.core.messages import (
+    AtomicEffectful,
+    Event,
+    MessageId,
+    QueryEffect,
+    QueryEffectful,
+    StagedEffectful,
+    StagedHandler,
+)
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
@@ -26,7 +34,7 @@ from fidem.core.operation_engine.errors import (
     EventHandlerNotDefinedError,
     EventNotDefinedError,
     MessageNotDefinedError,
-    UnsupportedEffectError,
+    UnsupportedEventError,
 )
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
@@ -34,9 +42,16 @@ from fidem.core.operation_engine.instructions import (
     RunTransactionInstruction,
 )
 from fidem.core.outbox import OutboxEvent, WriteOutboxEffect
-from fidem.core.transactions import IMPLICIT_WRITE_TRANSACTION, WriteTransaction, WriteTransactionEffectful
+from fidem.core.transactions import (
+    IMPLICIT_WRITE_TRANSACTION,
+    ReadTransaction,
+    ReadTransactionEffectful,
+    WriteTransaction,
+    WriteTransactionEffect,
+    WriteTransactionEffectful,
+)
 from tests.effects import TestDatabaseWriteEffect, TestInternalEffect
-from tests.messages import TestCommand, TestEvent
+from tests.messages import OtherEvent, TestCommand, TestEvent, TestQuery
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
     OtherService,
@@ -45,12 +60,9 @@ from tests.unit.operation_engine.helpers import (
     collect_effects,
     handle_without_effects,
     make_engine,
+    make_query_engine,
     run_plan,
 )
-
-
-class OtherEvent(Event):
-    pass
 
 
 class UndefinedEvent(Event):
@@ -130,11 +142,86 @@ def publish_undefined_event_atomically() -> AtomicEffectful[str, Event]:
     return publish_undefined_event_in_transaction()
 
 
+def make_publishing_engine(
+    handler: StagedHandler[Any, Any] = handle_without_effects,
+    guard_defs: Sequence[GuardDef[Any]] = (),
+    middleware_defs: Sequence[MessageMiddlewareDef] = (),
+    command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]] = StagedCommandDef,
+) -> OperationEngineImpl:
+    """Makes the engine of a handler that may publish any event, so that only the place of an event forbids it."""
+    return make_engine(
+        handler=handler,
+        guard_defs=guard_defs,
+        middleware_defs=middleware_defs,
+        command_def_type=command_def_type,
+        event_defs=EVENT_DEFS,
+        event_types=[Event],
+    )
+
+
 def plan_publishing(event: Event) -> ExecutionPlan[Any]:
     def handler() -> StagedEffectful[None, Event]:
         yield from event
 
-    return make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID)
+    return make_publishing_engine(handler).handle(TestCommand(), MESSAGE_ID)
+
+
+def publish_event_hidden_from_type_checker() -> StagedEffectful[None, OtherEvent]:
+    # `Any` hides the event from the type checker, the engine still checks it.
+    event: Any = TestEvent()
+    yield from event
+
+
+def plan_yielding_in_middleware(yielded: Event | WriteTransactionEffect[str, Event]) -> ExecutionPlan[Any]:
+    def middleware() -> MessageMiddlewareEffectful[object]:
+        yield from yielded  # pyright: ignore[reportReturnType] - checks what the middleware type forbids
+        return (yield from Proceed())
+
+    return make_publishing_engine(middleware_defs=[MessageMiddlewareDef("test", middleware)]).handle(
+        TestCommand(),
+        MESSAGE_ID,
+    )
+
+
+def plan_publishing_in_transaction_of_middleware(event: Event) -> ExecutionPlan[Any]:
+    return plan_yielding_in_middleware(publish_in_transaction(event))
+
+
+def plan_publishing_in_guard(event: Event) -> ExecutionPlan[Any]:
+    def service() -> Effectful[Service, QueryEffect]:
+        yield from event  # pyright: ignore[reportReturnType] - checks what the guard type forbids
+        return Service()
+
+    def handler(service: Service) -> StagedEffectful[None, Event]:
+        yield from ()
+
+    return make_publishing_engine(handler, guard_defs=[GuardDef(service)]).handle(TestCommand(), MESSAGE_ID)
+
+
+def plan_publishing_in_reads_of_atomic_handler(event: Event) -> ExecutionPlan[Any]:
+    def handler() -> AtomicEffectful[None, Event]:
+        yield from event  # pyright: ignore[reportReturnType] - checks what the reads of an atomic handler forbid
+        return save_nothing()
+
+    return make_publishing_engine(handler, command_def_type=AtomicCommandDef).handle(TestCommand(), MESSAGE_ID)
+
+
+def plan_publishing_in_read_transaction(event: Event) -> ExecutionPlan[Any]:
+    @ReadTransaction
+    def transaction() -> ReadTransactionEffectful[None]:
+        yield from event  # pyright: ignore[reportReturnType] - checks what the read transaction type forbids
+
+    def handler() -> StagedEffectful[None, Event]:
+        yield from transaction()
+
+    return make_publishing_engine(handler).handle(TestCommand(), MESSAGE_ID)
+
+
+def plan_publishing_in_query(event: Event) -> ExecutionPlan[Any]:
+    def handler() -> QueryEffectful[None]:
+        yield from event  # pyright: ignore[reportReturnType] - checks what the query type forbids
+
+    return make_query_engine(handler).handle(TestQuery(), MESSAGE_ID)
 
 
 def retry_once() -> MessageMiddlewareEffectful[object]:
@@ -151,7 +238,7 @@ class TestEvents:
             return publish_in_transaction(event)
 
         event = TestEvent()
-        engine = make_engine(handler, command_def_type=AtomicCommandDef, event_defs=EVENT_DEFS)
+        engine = make_publishing_engine(handler, command_def_type=AtomicCommandDef)
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
 
         instruction = execution_plan.send(None)
@@ -198,7 +285,7 @@ class TestEvents:
             yield from TestInternalEffect()
             yield from TestInternalEffect()
 
-        effects = collect_effects(make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID))
+        effects = collect_effects(make_publishing_engine(handler).handle(TestCommand(), MESSAGE_ID))
         plain_effect_ids = collect_effect_ids(make_engine(plain_handler).handle(TestCommand(), MESSAGE_ID))
 
         outbox_effect = effects[2].call.effect
@@ -228,7 +315,7 @@ class TestEvents:
 
         first = TestEvent()
         second = TestEvent()
-        engine = make_engine(handler, command_def_type=AtomicCommandDef, event_defs=EVENT_DEFS)
+        engine = make_publishing_engine(handler, command_def_type=AtomicCommandDef)
 
         effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
 
@@ -245,7 +332,7 @@ class TestEvents:
         command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]],
         handler: StagedHandler[Any, Any],
     ) -> None:
-        engine = make_engine(handler, command_def_type=command_def_type, event_defs=EVENT_DEFS)
+        engine = make_publishing_engine(handler, command_def_type=command_def_type)
 
         effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
 
@@ -259,7 +346,7 @@ class TestEvents:
 
         first = TestEvent()
         second = TestEvent()
-        execution_plan = make_engine(handler, event_defs=EVENT_DEFS).handle(TestCommand(), MESSAGE_ID)
+        execution_plan = make_publishing_engine(handler).handle(TestCommand(), MESSAGE_ID)
 
         instruction = execution_plan.send(None)
         assert isinstance(instruction, RunTransactionInstruction)
@@ -292,10 +379,9 @@ class TestEvents:
         runs = 0
         failed_event = TestEvent()
         event = TestEvent()
-        engine = make_engine(
+        engine = make_publishing_engine(
             handler=handler,
             middleware_defs=[MessageMiddlewareDef("retry", retry_once)],
-            event_defs=EVENT_DEFS,
         )
 
         effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
@@ -321,11 +407,10 @@ class TestEvents:
             return "effect_result"
 
         outbox_effects: MutableSequence[WriteOutboxEffect] = []
-        engine = make_engine(
+        engine = make_publishing_engine(
             handler=handler,
             middleware_defs=[MessageMiddlewareDef("retry", retry_once)],
             command_def_type=command_def_type,
-            event_defs=EVENT_DEFS,
         )
 
         result = run_plan(engine.handle(TestCommand(), MESSAGE_ID), write_outbox_once)
@@ -343,29 +428,80 @@ class TestEvents:
         command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]],
         handler: StagedHandler[Any, Any],
     ) -> None:
-        engine = make_engine(handler, command_def_type=command_def_type, event_defs=EVENT_DEFS)
+        engine = make_publishing_engine(handler, command_def_type=command_def_type)
 
         with pytest.raises(EventNotDefinedError) as exc_info:
             run_plan(engine.handle(TestCommand(), MESSAGE_ID))
 
         assert exc_info.value.args == (UndefinedEvent,)
 
-    def test_raises_unsupported_effect_error_when_transaction_of_middleware_publishes_event(self) -> None:
-        def middleware() -> MessageMiddlewareEffectful[object]:
-            yield from publish_in_transaction(event)  # pyright: ignore[reportReturnType] - checks what the middleware type forbids
-            return (yield from Proceed())
-
-        event = TestEvent()
+    @pytest.mark.parametrize(
+        argnames=("command_def_type", "handler"),
+        argvalues=[
+            (StagedCommandDef, publish_undefined_event),
+            (AtomicCommandDef, publish_undefined_event_atomically),
+            (StagedCommandDef, publish_event_hidden_from_type_checker),
+        ],
+    )
+    def test_raises_unsupported_event_error_without_throwing_it_into_handler_when_event_is_not_declared(
+        self,
+        command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]],
+        handler: StagedHandler[Any, Any],
+    ) -> None:
         engine = make_engine(
-            handler=handle_without_effects,
-            middleware_defs=[MessageMiddlewareDef("test", middleware)],
-            event_defs=EVENT_DEFS,
+            handler, command_def_type=command_def_type, event_defs=EVENT_DEFS, event_types=[OtherEvent]
         )
 
-        with pytest.raises(UnsupportedEffectError) as exc_info:
+        with pytest.raises(UnsupportedEventError) as exc_info:
             run_plan(engine.handle(TestCommand(), MESSAGE_ID))
 
-        assert exc_info.value.args == (event,)
+        event, allowed = exc_info.value.args
+        assert isinstance(event, UndefinedEvent | TestEvent)
+        assert allowed == (OtherEvent,)
+
+    @pytest.mark.parametrize(
+        "plan",
+        [
+            plan_yielding_in_middleware,
+            plan_publishing_in_transaction_of_middleware,
+            plan_publishing_in_guard,
+            plan_publishing_in_reads_of_atomic_handler,
+            plan_publishing_in_read_transaction,
+            plan_publishing_in_query,
+        ],
+    )
+    def test_raises_unsupported_event_error_where_no_event_is_allowed(
+        self,
+        plan: Callable[[Event], ExecutionPlan[Any]],
+    ) -> None:
+        event = TestEvent()
+
+        with pytest.raises(UnsupportedEventError) as exc_info:
+            run_plan(plan(event))
+
+        assert exc_info.value.args == (event, ())
+
+    def test_allows_event_of_subclass_of_declared_event_type(self) -> None:
+        def handler() -> StagedEffectful[None, Event]:
+            yield from event
+
+        event = TestEvent()
+        engine = make_publishing_engine(handler)
+
+        effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
+
+        assert isinstance(effects[0].call.effect, WriteOutboxEffect)
+        assert [outbox_event.event for outbox_event in effects[0].call.effect.events] == [event]
+
+    @pytest.mark.parametrize("event_types", [[UndefinedEvent], [TestEvent, UndefinedEvent]])
+    def test_raises_event_not_defined_error_on_start_when_handler_declares_undefined_event(
+        self,
+        event_types: Sequence[type[Event]],
+    ) -> None:
+        with pytest.raises(EventNotDefinedError) as exc_info:
+            make_engine(handle_without_effects, event_defs=EVENT_DEFS, event_types=event_types)
+
+        assert exc_info.value.args == (UndefinedEvent,)
 
 
 class TestDeliver:
@@ -412,7 +548,11 @@ class TestDeliver:
 
         engine = OperationEngineImpl(
             event_defs=[
-                EventDef("test", TestEvent, handler_defs=[StagedEventHandlerDef("test", handler)]),
+                EventDef(
+                    name="test",
+                    event_type=TestEvent,
+                    handler_defs=[StagedEventHandlerDef("test", handler, event_types=[OtherEvent])],
+                ),
                 EventDef("other", OtherEvent, handler_defs=[StagedEventHandlerDef("other", handle_event)]),
             ],
         )

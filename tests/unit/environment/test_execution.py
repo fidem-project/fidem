@@ -8,7 +8,7 @@ from fidem.core._ids import message_id_from_key
 from fidem.core.effects import Effect, Effectful, EffectId
 from fidem.core.environment import EffectDef, EffectNotDefinedError, EnvironmentImpl
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageId, QueryEffect
+from fidem.core.messages import MessageId, QueryEffect, StagedEffectful
 from fidem.core.operation_engine.definitions import StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import ExecutionPlan, Instruction
@@ -196,7 +196,7 @@ class TestHandle:
 
 class TestExecuteWithOperationEngine:
     async def test_executes_command_with_effects(self) -> None:
-        def handler(message_id: MessageId, command: TestCommand) -> Effectful[str, Effect[Any]]:
+        def handler(message_id: MessageId, command: TestCommand) -> StagedEffectful[str]:
             internal_result = yield from TestInternalEffect()
             external_result = yield from TestExternalReadEffect()
             database_result = yield from TestDatabaseWriteEffect()
@@ -226,7 +226,7 @@ class TestExecuteWithOperationEngine:
         assert result == "internal, external, database"
 
     async def test_passes_same_effect_ids_when_command_replayed_with_same_message_id(self) -> None:
-        def handler(message_id: MessageId, command: TestCommand) -> Effectful[str, Effect[Any]]:
+        def handler(message_id: MessageId, command: TestCommand) -> StagedEffectful[str]:
             yield from TestInternalEffect()
             yield from TestInternalEffect()
             return "command_result"
@@ -257,7 +257,7 @@ class TestGuards:
         async def handle_internal(message_id: MessageId) -> str:
             return "effect_result"
 
-        def handler(config: Config) -> Effectful[str, Effect[Any]]:
+        def handler(config: Config) -> StagedEffectful[str]:
             yield from ()
             return config.value
 

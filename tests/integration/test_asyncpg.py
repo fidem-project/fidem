@@ -8,9 +8,9 @@ import pytest
 from asyncpg import Connection, DivisionByZeroError, Pool, ReadOnlySQLTransactionError
 
 from fidem.core.di.effects import EffectDependencyDef
-from fidem.core.effects import DatabaseReadEffect, DatabaseWriteEffect, Effect, Effectful
+from fidem.core.effects import DatabaseReadEffect, DatabaseWriteEffect
 from fidem.core.environment import EffectDef, EnvironmentImpl
-from fidem.core.messages import AtomicEffectful, QueryEffectful
+from fidem.core.messages import AtomicEffectful, QueryEffectful, StagedEffectful
 from fidem.core.operation_engine.definitions import AtomicCommandDef, CommandDef, QueryDef, StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.transactions import (
@@ -289,7 +289,7 @@ class TestTransactions:
         def save_item(item_id: str) -> WriteTransactionEffectful[None]:
             yield from SaveItemEffect(item_id, "value")
 
-        def handler() -> Effectful[None, Effect[Any]]:
+        def handler() -> StagedEffectful[None]:
             yield from save_item(first_id)
             with suppress(DivisionByZeroError):
                 yield from fail_query()
@@ -459,7 +459,7 @@ class TestTransactionOptions:
         connection_def: AsyncpgConnectionDef,
         expected_isolation: str,
     ) -> None:
-        def handler() -> Effectful[TransactionState, Effect[Any]]:
+        def handler() -> StagedEffectful[TransactionState]:
             yield from SaveItemEffect(item_id, "value")
             return (yield from WriteTransactionStateEffect())
 

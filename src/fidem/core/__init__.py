@@ -75,6 +75,7 @@ from fidem.core.messages import (
     QueryEffect,
     QueryEffectful,
     QueryHandler,
+    StagedEffect,
     StagedEffectful,
     StagedHandler,
 )
@@ -110,6 +111,7 @@ from fidem.core.operation_engine.errors import (
     MessageNotDefinedError,
     UnsupportedAtomicResultError,
     UnsupportedEffectError,
+    UnsupportedEventError,
 )
 from fidem.core.operation_engine.instructions import (
     EffectCall,
@@ -251,6 +253,7 @@ __all__ = [
     "SerializationError",
     "Serializer",
     "StagedCommandDef",
+    "StagedEffect",
     "StagedEffectful",
     "StagedEventHandlerDef",
     "StagedHandler",
@@ -259,6 +262,7 @@ __all__ = [
     "UnresolvedAnnotationError",
     "UnsupportedAtomicResultError",
     "UnsupportedEffectError",
+    "UnsupportedEventError",
     "UnsupportedFunctionError",
     "UnsupportedGuardInputTypeError",
     "UnsupportedParameterError",

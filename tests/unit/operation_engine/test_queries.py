@@ -12,7 +12,7 @@ from fidem.core.operation_engine.errors import DuplicateQueryDefError, MessageNo
 from fidem.core.testing import YieldStep, assert_generator
 from tests.effects import TestControlEffect, TestDatabaseWriteEffect, TestExternalReadEffect, TestExternalWriteEffect
 from tests.ids import type_name
-from tests.messages import TestCommand, TestEvent, TestQuery
+from tests.messages import TestQuery
 from tests.stubs import run
 from tests.transactions import write_transaction
 from tests.unit.operation_engine.helpers import (
@@ -59,9 +59,6 @@ class TestExecuteQuery:
             TestDatabaseWriteEffect(),
             TestExternalWriteEffect(),
             TestControlEffect(),
-            TestCommand(),
-            TestQuery(),
-            TestEvent(),
             Proceed(),
             write_transaction(),
         ],

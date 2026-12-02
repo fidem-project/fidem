@@ -148,7 +148,9 @@ class TestWriteOutbox:
         item_id = uuid4().hex
         key = uuid4().hex
         message_id = message_id_from_key(key)
-        environment = make_environment(outbox_pool, [AtomicCommandDef("test", TestCommand, handler)])
+        environment = make_environment(
+            outbox_pool, [AtomicCommandDef("test", TestCommand, handler, event_types=[ItemSaved])]
+        )
 
         async with environment:
             await environment.handle(TestCommand(), message_id=key)
@@ -186,7 +188,9 @@ class TestWriteOutbox:
         item_id = uuid4().hex
         key = uuid4().hex
         message_id = message_id_from_key(key)
-        environment = make_environment(outbox_pool, [AtomicCommandDef("test", TestCommand, handler)])
+        environment = make_environment(
+            outbox_pool, [AtomicCommandDef("test", TestCommand, handler, event_types=[ItemSaved])]
+        )
 
         async with environment:
             with pytest.raises(ValueError, match="effect_error"):
@@ -201,7 +205,9 @@ class TestWriteOutbox:
         item_id = uuid4().hex
         key = uuid4().hex
         message_id = message_id_from_key(key)
-        environment = make_environment(outbox_pool, [StagedCommandDef("test", TestCommand, handler)])
+        environment = make_environment(
+            outbox_pool, [StagedCommandDef("test", TestCommand, handler, event_types=[ItemSaved])]
+        )
 
         async with environment:
             await environment.handle(TestCommand(), message_id=key)

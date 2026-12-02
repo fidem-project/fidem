@@ -34,7 +34,7 @@ from fidem.core.di.effects import (
     TransactionDependencyAccessError,
 )
 from fidem.core.effects import Effect, EffectId
-from fidem.core.messages import Event, Message, MessageId
+from fidem.core.messages import Message, MessageId
 from fidem.core.transactions import IMPLICIT_WRITE_TRANSACTION, TransactionContext
 from tests.effects import TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
 from tests.messages import RequestId, TestCommand
@@ -434,19 +434,6 @@ class TestBuiltinDependencies:
 
         calls: MutableSequence[Effect[Any]] = []
         effect = TestInternalEffect()
-        await run_handler(handler, effect=effect)
-
-        assert calls == [effect]
-
-    async def test_matches_effect_message_by_its_type_as_effect(self) -> None:
-        class EffectEvent(Event):
-            pass
-
-        async def handler(event: EffectEvent) -> None:
-            calls.append(event)
-
-        calls: MutableSequence[EffectEvent] = []
-        effect = EffectEvent()
         await run_handler(handler, effect=effect)
 
         assert calls == [effect]

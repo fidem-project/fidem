@@ -1,5 +1,5 @@
-from collections.abc import Callable
-from typing import Any, Final, Never
+from collections.abc import Callable, Generator
+from typing import Any, Final, Never, Self
 
 from fidem.core.effects import (
     DatabaseReadEffect,
@@ -8,6 +8,7 @@ from fidem.core.effects import (
     Effectful,
     ExternalReadEffect,
     ExternalWriteEffect,
+    HandledEffect,
     InternalEffect,
 )
 from fidem.core.transactions import ReadTransactionEffect, WriteTransactionEffect
@@ -28,13 +29,17 @@ __all__ = [
     "QueryEffect",
     "QueryEffectful",
     "QueryHandler",
+    "StagedEffect",
     "StagedEffectful",
     "StagedHandler",
 ]
 
 
-class Message[ResultT](Effect[ResultT]):
-    pass
+class Message[ResultT]:
+    """An input of the business logic, `ResultT` is the result of its operation.
+
+    A message is not an effect: a handler publishes only events, and only those its type declares.
+    """
 
 
 class MessageId(str):
@@ -55,7 +60,9 @@ class Query[ResultT](Message[ResultT]):
 
 
 class Event(Message[None]):
-    pass
+    def __iter__(self) -> Generator[Self]:
+        """Publishes the event, `yield from event` reads like a call of an effect."""
+        yield self
 
 
 type QueryEffect = InternalEffect[Any] | ExternalReadEffect[Any] | DatabaseReadEffect[Any] | ReadTransactionEffect[Any]
@@ -82,6 +89,10 @@ ATOMIC_WRITE_TYPES: Final[tuple[type[Effect[Any]], ...]] = (
 )
 """Runtime counterpart of the writes `AtomicEffectful` returns."""
 type AtomicHandler[ResultT, EventT: Event = Never] = Callable[..., AtomicEffectful[ResultT, EventT]]
-type StagedEffectful[ResultT, EventT: Event = Never] = Effectful[ResultT, Effect[Any] | EventT]
+type StagedEffect[EventT: Event = Never] = (
+    HandledEffect[Any] | ReadTransactionEffect[Any] | WriteTransactionEffect[Any, EventT]
+)
+"""Effects a staged handler may yield, its write transactions publish only the events `EventT`."""
+type StagedEffectful[ResultT, EventT: Event = Never] = Effectful[ResultT, StagedEffect[EventT] | EventT]
 """The generator of a staged handler, `EventT` are the events it publishes."""
 type StagedHandler[ResultT, EventT: Event = Never] = Callable[..., StagedEffectful[ResultT, EventT]]

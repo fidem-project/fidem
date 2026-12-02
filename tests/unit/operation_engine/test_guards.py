@@ -11,7 +11,7 @@ from fidem.core.operation_engine.errors import UnsupportedEffectError
 from fidem.core.testing import YieldStep, assert_generator
 from tests.effects import TestControlEffect, TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
 from tests.ids import type_name
-from tests.messages import TestCommand, TestEvent
+from tests.messages import TestCommand
 from tests.stubs import run
 from tests.transactions import write_transaction
 from tests.unit.operation_engine.helpers import (
@@ -126,8 +126,6 @@ class TestGuards:
         argvalues=[
             TestDatabaseWriteEffect(),
             TestControlEffect(),
-            TestCommand(),
-            TestEvent(),
             Proceed(),
             write_transaction(),
         ],

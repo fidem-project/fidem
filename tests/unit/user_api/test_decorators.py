@@ -58,6 +58,7 @@ from fidem.core.di.core import get_parameters, get_return_type
 from fidem.core.environment import CallNext
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import AlreadyDeclaredError, HandledTypeError, UndeclaredClassError
+from tests.ids import type_name
 
 
 @command("save", version=2)
@@ -101,6 +102,111 @@ class StoreEffect(DatabaseWriteEffect[str]):
 
 
 type SaveEffectful = AtomicEffectful[str]
+
+
+@event("other")
+@dataclass(frozen=True, slots=True)
+class OtherEvent(Event):
+    pass
+
+
+type SavePublishingEffectful = StagedEffectful[str, SavedEvent]
+type PublishingEffectful[ResultT, EventT: Event = Never] = StagedEffectful[ResultT, EventT]
+type SwappedEffectful[EventT: Event, ResultT] = AtomicEffectful[ResultT, EventT]
+
+
+# ── Handlers with events ──────────────────────────────────
+@command_handler
+def save_without_events(command: SaveCommand) -> StagedEffectful[str]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_never(command: SaveCommand) -> StagedEffectful[str, Never]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_event(command: SaveCommand) -> StagedEffectful[str, SavedEvent]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_union(command: SaveCommand) -> StagedEffectful[str, SavedEvent | OtherEvent]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_base_event(command: SaveCommand) -> StagedEffectful[str, Event]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_atomically_publishing_event(command: SaveCommand) -> AtomicEffectful[str, SavedEvent]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_with_alias(command: SaveCommand) -> SavePublishingEffectful:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_with_generic_alias(command: SaveCommand) -> PublishingEffectful[str, SavedEvent | OtherEvent]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_with_default_of_generic_alias(command: SaveCommand) -> PublishingEffectful[str]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_with_alias_of_swapped_parameters(command: SaveCommand) -> SwappedEffectful[SavedEvent, str]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_plainly_publishing_event(command: SaveCommand) -> WriteTransactionEffect[str, SavedEvent]:
+    raise NotImplementedError
+
+
+@command_handler
+def save_plainly_without_events(command: SaveCommand) -> WriteTransactionEffect[str]:
+    raise NotImplementedError
+
+
+@command_handler
+def save_plainly_with_external_write(command: SaveCommand) -> SendEffect:
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_any(command: SaveCommand) -> StagedEffectful[str, Any]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_type_parameter[EventT: Event](command: SaveCommand) -> StagedEffectful[str, EventT]:
+    yield from ()
+    raise NotImplementedError
+
+
+@command_handler
+def save_publishing_not_event(command: SaveCommand) -> StagedEffectful[str, int]:  # pyright: ignore[reportInvalidTypeForm, reportUnknownParameterType] - checks a class that is not an event
+    yield from ()
+    raise NotImplementedError
 
 
 def assert_returns(generator: Generator[object, object, object], value: object) -> None:
@@ -312,6 +418,53 @@ class TestPlainCommandHandler:
 
         with pytest.raises(UnsupportedReturnTypeError):
             declared_definition(save)
+
+
+class TestHandlerEvents:
+    @pytest.mark.parametrize(
+        argnames=("handler", "event_types"),
+        argvalues=[
+            (save_without_events, ()),
+            (save_publishing_never, ()),
+            (save_publishing_event, (SavedEvent,)),
+            (save_publishing_union, (SavedEvent, OtherEvent)),
+            (save_publishing_base_event, (Event,)),
+            (save_atomically_publishing_event, (SavedEvent,)),
+            (save_with_alias, (SavedEvent,)),
+            (save_with_generic_alias, (SavedEvent, OtherEvent)),
+            (save_with_default_of_generic_alias, ()),
+            (save_with_alias_of_swapped_parameters, (SavedEvent,)),
+            (save_plainly_publishing_event, (SavedEvent,)),
+            (save_plainly_without_events, ()),
+            (save_plainly_with_external_write, ()),
+        ],
+        ids=type_name,
+    )
+    def test_reads_events_from_return_type(self, handler: object, event_types: tuple[type[Event], ...]) -> None:
+        definition = declared_definition(handler)
+
+        assert isinstance(definition, StagedCommandDef | AtomicCommandDef)
+        assert definition.event_types == event_types
+
+    def test_reads_events_of_event_handler(self) -> None:
+        @event_handler
+        def record(event: SavedEvent) -> StagedEffectful[None, OtherEvent]:
+            yield from ()
+            raise NotImplementedError
+
+        definition = declared_definition(record)
+
+        assert isinstance(definition, EventDef)
+        assert definition.handler_defs[0].event_types == (OtherEvent,)
+
+    @pytest.mark.parametrize(
+        "handler",
+        [save_publishing_any, save_publishing_type_parameter, save_publishing_not_event],
+        ids=type_name,
+    )
+    def test_raises_unsupported_return_type_error_when_events_are_not_event_classes(self, handler: object) -> None:
+        with pytest.raises(UnsupportedReturnTypeError):
+            declared_definition(handler)
 
 
 class TestQueryHandler:

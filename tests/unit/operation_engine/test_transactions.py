@@ -28,7 +28,7 @@ from fidem.core.transactions import (
 )
 from tests.effects import TestDatabaseReadEffect, TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
 from tests.ids import type_name
-from tests.messages import TestCommand, TestEvent, TestQuery
+from tests.messages import TestCommand, TestQuery
 from tests.transactions import read_transaction, write_transaction
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
@@ -177,7 +177,6 @@ class TestTransactions:
             TestDatabaseWriteEffect(),
             TestInternalEffect(),
             TestExternalReadEffect(),
-            TestEvent(),
             read_transaction(),
             write_transaction(),
         ],

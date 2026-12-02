@@ -96,13 +96,13 @@ def make_environment(
 ) -> EnvironmentImpl:
     return EnvironmentImpl(
         operation_engine=OperationEngineImpl(
-            command_defs=[StagedCommandDef("test", TestCommand, command_handler)],
+            command_defs=[StagedCommandDef("test", TestCommand, command_handler, event_types=[Created])],
             event_defs=[
                 EventDef(
                     name="created",
                     event_type=Created,
                     handler_defs=[
-                        StagedEventHandlerDef(f"handler{index}", handler)
+                        StagedEventHandlerDef(f"handler{index}", handler, event_types=[Followed])
                         for index, handler in enumerate(created_handlers)
                     ],
                 ),

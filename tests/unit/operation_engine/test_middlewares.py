@@ -19,8 +19,7 @@ from fidem.core.operation_engine.errors import DuplicateMessageMiddlewareDefErro
 from fidem.core.testing import YieldStep, assert_generator
 from fidem.core.transactions import WriteTransaction, WriteTransactionEffectful
 from tests.effects import TestControlEffect, TestExternalWriteEffect, TestInternalEffect
-from tests.ids import type_name
-from tests.messages import TestCommand, TestEvent
+from tests.messages import TestCommand
 from tests.stubs import run
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
@@ -276,15 +275,12 @@ class TestMessageMiddlewares:
 
         assert exc_info.value.args == (Proceed(),)
 
-    @pytest.mark.parametrize("effect", [TestControlEffect(), TestEvent(), TestCommand()], ids=type_name)
-    def test_raises_unsupported_effect_error_when_middleware_yields_unsupported_effect(
-        self,
-        effect: Effect[Any],
-    ) -> None:
+    def test_raises_unsupported_effect_error_when_middleware_yields_unsupported_effect(self) -> None:
         def middleware() -> MessageMiddlewareEffectful[str]:
             yield from effect  # pyright: ignore[reportReturnType] - checks a wrong effect
             return "unreachable"
 
+        effect = TestControlEffect()
         engine = make_engine(handle_with_three_effects, middleware_defs=[MessageMiddlewareDef("test", middleware)])
 
         with pytest.raises(UnsupportedEffectError) as exc_info:

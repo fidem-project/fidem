@@ -14,7 +14,7 @@ from fidem.core.guards import (
     GuardInputNotDefinedError,
     MissingGuardInputError,
 )
-from fidem.core.messages import QueryEffect
+from fidem.core.messages import QueryEffect, StagedEffectful
 from fidem.core.operation_engine.definitions import (
     EventDef,
     MessageMiddlewareDef,
@@ -184,7 +184,7 @@ class TestGuardInputErrors:
         assert calls == []
 
     def test_raises_dependency_not_found_error_when_event_handler_guard_needs_input(self) -> None:
-        def handle_event(user: User) -> Effectful[None, Effect[Any]]:
+        def handle_event(user: User) -> StagedEffectful[None]:
             yield from ()
 
         with pytest.raises(DependencyNotFoundError) as exc_info:

@@ -23,6 +23,7 @@ __all__ = [
     "MessageNotDefinedError",
     "UnsupportedAtomicResultError",
     "UnsupportedEffectError",
+    "UnsupportedEventError",
 ]
 
 
@@ -73,6 +74,13 @@ class EventHandlerNotDefinedError(Error):
 class UnsupportedEffectError(Error):
     def __init__(self, effect: Effect[Any]) -> None:
         super().__init__(effect)
+
+
+class UnsupportedEventError(Error):
+    """The event is not an instance of the events allowed where it is published, none are allowed outside handlers."""
+
+    def __init__(self, event: Event, allowed: Collection[type[Event]]) -> None:
+        super().__init__(event, allowed)
 
 
 class UnsupportedAtomicResultError(Error):

@@ -10,7 +10,7 @@ from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime,
 from fidem.core.effects import Effect, Effectful
 from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EffectNotDefinedError, EnvironmentImpl
 from fidem.core.guards import GuardDef
-from fidem.core.messages import MessageId, QueryEffect
+from fidem.core.messages import MessageId, QueryEffect, StagedEffectful
 from fidem.core.operation_engine.definitions import StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import CallEffectHandlerInstruction, EffectCall, ExecutionPlan
@@ -261,7 +261,7 @@ class TestEffectMiddlewares:
         async def handle_internal() -> str:
             return "config_value"
 
-        def handler(config: Config) -> Effectful[str, Effect[Any]]:
+        def handler(config: Config) -> StagedEffectful[str]:
             yield from ()
             return config.value
 

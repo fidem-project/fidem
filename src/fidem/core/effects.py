@@ -27,7 +27,8 @@ class Effect[ResultT]:
         return (yield self)
 
 
-type Effectful[ResultT, EffectT: Effect[Any]] = Generator[EffectT, Any, ResultT]
+type Effectful[ResultT, YieldT] = Generator[YieldT, Any, ResultT]
+"""A generator that yields effects and events of type `YieldT` and returns `ResultT`."""
 
 
 class EffectId(str):
