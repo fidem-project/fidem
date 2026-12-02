@@ -71,6 +71,7 @@ from fidem.core.messages import (
     Query,
     QueryEffect,
     QueryEffectful,
+    StagedEffect,
     StagedEffectful,
 )
 from fidem.core.operation_engine.definitions import (
@@ -84,6 +85,7 @@ from fidem.core.operation_engine.errors import (
     MessageNotDefinedError,
     UnsupportedAtomicResultError,
     UnsupportedEffectError,
+    UnsupportedEventError,
 )
 from fidem.core.operation_engine.instructions import (
     EffectCall,
@@ -160,10 +162,12 @@ __all__ = [
     "ReadTransactionEffectful",
     "RetryPolicy",
     "ScopeClosedError",
+    "StagedEffect",
     "StagedEffectful",
     "TransactionContext",
     "UnsupportedAtomicResultError",
     "UnsupportedEffectError",
+    "UnsupportedEventError",
     "WriteEffect",
     "WriteTransaction",
     "WriteTransactionEffect",

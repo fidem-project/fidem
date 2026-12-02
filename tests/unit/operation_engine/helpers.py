@@ -4,7 +4,7 @@ from unittest.mock import ANY
 
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef, GuardInputDef
-from fidem.core.messages import Message, MessageId, StagedHandler
+from fidem.core.messages import Event, Message, MessageId, StagedHandler
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     EventDef,
@@ -48,6 +48,7 @@ def make_engine(
     command_middleware_defs: Sequence[MessageMiddlewareDef] | None = None,
     command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]] = StagedCommandDef,
     event_defs: Collection[EventDef[Any]] = (),
+    event_types: Collection[type[Event]] = (),
 ) -> OperationEngineImpl:
     return OperationEngineImpl(
         command_defs=[
@@ -56,6 +57,7 @@ def make_engine(
                 message_type=TestCommand,
                 handler=handler,  # pyright: ignore[reportArgumentType] - atomic tests also check what the handler type forbids
                 middleware_defs=command_middleware_defs,
+                event_types=event_types,
             ),
         ],
         event_defs=event_defs,

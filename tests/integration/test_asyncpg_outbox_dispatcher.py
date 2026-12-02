@@ -104,7 +104,7 @@ def make_environment(
     outbox = AsyncpgOutbox(options, notify=notify)
     return EnvironmentImpl(
         operation_engine=OperationEngineImpl(
-            command_defs=[StagedCommandDef("test", TestCommand, publish)],
+            command_defs=[StagedCommandDef("test", TestCommand, publish, event_types=[Noticed])],
             event_defs=[make_event_def()],
         ),
         effect_defs=[EffectDef("work", WorkEffect, work.handle), *outbox.effect_defs],

@@ -8,7 +8,8 @@ declared below it. The annotations are read when `Fidem` resolves the mark into 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, TypeAliasType, get_origin, overload
+from types import GenericAlias, UnionType
+from typing import Any, Final, Never, TypeAliasType, get_args, get_origin, overload
 
 from fidem._functions import as_effectful, as_factory, is_plain_function
 from fidem.core.di.core import (
@@ -28,7 +29,6 @@ from fidem.core.messages import (
     Command,
     Event,
     EventHandlerName,
-    Message,
     MessageName,
     MessageVersion,
     Query,
@@ -48,6 +48,7 @@ from fidem.core.operation_engine.definitions import (
     StagedCommandDef,
     StagedEventHandlerDef,
 )
+from fidem.core.transactions import WriteTransactionEffect
 from fidem.errors import AlreadyDeclaredError, HandledTypeError, UndeclaredClassError
 
 __all__ = [
@@ -204,43 +205,87 @@ def _annotated_class(annotation: object) -> type[Any] | None:
     return origin if isinstance(origin, type) else None
 
 
-def _handled_type[HandledT](
-    function: Callable[..., object],
-    base: type[HandledT],
-    excluded: tuple[type[Any], ...] = (),
-) -> type[HandledT]:
+def _handled_type[HandledT](function: Callable[..., object], base: type[HandledT]) -> type[HandledT]:
     """Returns the type of the only parameter annotated with a subclass of the base."""
     handled_types = [
         annotated
         for annotation in get_parameters(function).values()
-        if (annotated := _annotated_class(annotation)) is not None
-        and issubclass(annotated, base)
-        and not issubclass(annotated, excluded)
+        if (annotated := _annotated_class(annotation)) is not None and issubclass(annotated, base)
     ]
     if len(handled_types) != 1:
         raise HandledTypeError(function, handled_types)
     return handled_types[0]
 
 
-def _is_atomic(function: Callable[..., object]) -> bool:
-    """Tells an atomic handler from a staged one by its return type.
+@dataclass(frozen=True, slots=True)
+class _HandlerSignature:
+    """What the return type of a command or event handler declares."""
+
+    atomic: bool
+    event_types: tuple[type[Event], ...]
+
+
+def _handler_signature(function: Callable[..., object]) -> _HandlerSignature:
+    """Reads the kind of a handler and the events it publishes from its return type.
 
     A generator function returns `AtomicEffectful` or `StagedEffectful`, aliases of them count too. A plain function
     returns the write of an atomic handler, a write transaction, an external or a database write, or the result of a
-    staged one.
+    staged one. The events are the second argument of the generator type or of the write transaction.
     """
     return_type = get_return_type(function)
     if is_plain_function(function):
         returned = _annotated_class(return_type)
-        return returned is not None and issubclass(returned, ATOMIC_WRITE_TYPES)
-    alias = get_origin(return_type) or return_type
-    while isinstance(alias, TypeAliasType):
-        if alias is AtomicEffectful:
-            return True
-        if alias is StagedEffectful:
-            return False
-        alias = get_origin(alias.__value__) or alias.__value__
+        atomic = returned is not None and issubclass(returned, ATOMIC_WRITE_TYPES)
+        events = (
+            _events_argument(get_args(return_type))
+            if returned is not None and issubclass(returned, WriteTransactionEffect)
+            else Never
+        )
+    else:
+        alias, arguments = _effectful_alias(function, return_type)
+        atomic = alias is AtomicEffectful
+        events = _events_argument(arguments)
+    return _HandlerSignature(atomic=atomic, event_types=_event_types(function, return_type, events))
+
+
+def _effectful_alias(function: Callable[..., object], return_type: object) -> tuple[TypeAliasType, Sequence[object]]:
+    """Expands aliases of the return type down to `AtomicEffectful` or `StagedEffectful` and their arguments."""
+    annotation = return_type
+    while isinstance(alias := get_origin(annotation) or annotation, TypeAliasType):
+        arguments = get_args(annotation)
+        if alias is AtomicEffectful or alias is StagedEffectful:
+            return alias, arguments
+        annotation = _expand_alias(alias, arguments)
     raise UnsupportedReturnTypeError(function, return_type)
+
+
+def _expand_alias(alias: TypeAliasType, arguments: Sequence[object]) -> object:
+    """Returns the value of the alias with its type parameters replaced by the arguments or by their defaults."""
+    value = alias.__value__
+    if not isinstance(value, GenericAlias) or not value.__parameters__:
+        return value
+    defaults = tuple(parameter.__default__ for parameter in alias.__type_params__[len(arguments) :])
+    replacements = dict(zip(alias.__type_params__, (*arguments, *defaults), strict=True))
+    return value[tuple(replacements[parameter] for parameter in value.__parameters__)]
+
+
+def _events_argument(arguments: Sequence[object]) -> object:
+    """Returns the events of a generator type or of a write transaction, they are its second argument."""
+    return arguments[1] if len(arguments) > 1 else Never
+
+
+def _event_types(function: Callable[..., object], return_type: object, events: object) -> tuple[type[Event], ...]:
+    """Returns the classes of an event or of a union of events, `Never` gives none."""
+    if events is Never:
+        return ()
+    members = get_args(events) if isinstance(events, UnionType) else (events,)
+    event_types: list[type[Event]] = []
+    for member in members:
+        event_type = _annotated_class(member)
+        if event_type is None or not issubclass(event_type, Event):
+            raise UnsupportedReturnTypeError(function, return_type)
+        event_types.append(event_type)
+    return tuple(event_types)
 
 
 # ── Marks of functions ────────────────────────────────────
@@ -290,7 +335,8 @@ class _CommandHandlerMark(_DefinitionMark):
     def resolve(self, function: Any, /) -> CommandDef[Any]:
         command_type = _handled_type(function, Command)
         declared = _required_name(function, command_type)
-        definition_type = AtomicCommandDef if _is_atomic(function) else StagedCommandDef
+        signature = _handler_signature(function)
+        definition_type = AtomicCommandDef if signature.atomic else StagedCommandDef
         return definition_type(
             name=declared.name,
             message_type=command_type,
@@ -298,6 +344,7 @@ class _CommandHandlerMark(_DefinitionMark):
             version=declared.version,
             middleware_defs=_optional_message_middleware_defs(self.middlewares),
             execution_mode=self.mode,
+            event_types=signature.event_types,
         )
 
 
@@ -321,12 +368,14 @@ class _EventHandlerMark(_DefinitionMark):
 
     def resolve(self, function: Any, /) -> EventDef[Any]:
         """Makes the definition of the event with this handler only, `Fidem` merges the handlers of one event."""
-        definition_type = AtomicEventHandlerDef if _is_atomic(function) else StagedEventHandlerDef
+        signature = _handler_signature(function)
+        definition_type = AtomicEventHandlerDef if signature.atomic else StagedEventHandlerDef
         handler_def = definition_type(
             name=self.name or function.__name__,
             handler=as_effectful(function),
             middleware_defs=_optional_message_middleware_defs(self.middlewares),
             execution_mode=self.mode,
+            event_types=signature.event_types,
         )
         event_type = _handled_type(function, Event)
         declared = _required_name(function, event_type)
@@ -352,8 +401,7 @@ class _EffectHandlerMark(_DefinitionMark):
     middlewares: EffectMiddlewares | None
 
     def resolve(self, function: Any, /) -> EffectDef[Any]:
-        # A handler may get the message too, and a message is an effect.
-        effect_type = _handled_type(function, Effect, excluded=(Message,))
+        effect_type = _handled_type(function, Effect)
         declared = _required_name(function, effect_type)
         return EffectDef(
             name=declared.name,

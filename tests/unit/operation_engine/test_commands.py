@@ -46,7 +46,7 @@ from tests.effects import (
     TestInternalEffect,
 )
 from tests.ids import type_name
-from tests.messages import TestCommand, TestEvent
+from tests.messages import TestCommand
 from tests.transactions import read_transaction, write_transaction
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
@@ -114,7 +114,7 @@ class TestExecuteEphemeral:
             return_value="command_result effect_result",
         )
 
-    @pytest.mark.parametrize("effect", [TestControlEffect(), TestCommand(), Proceed()], ids=type_name)
+    @pytest.mark.parametrize("effect", [TestControlEffect(), Proceed()], ids=type_name)
     def test_raises_unsupported_effect_error_when_handler_yields_unsupported_effect(self, effect: Effect[Any]) -> None:
         def handler() -> Effectful[str, Effect[Any]]:
             yield from effect
@@ -313,8 +313,6 @@ class TestExecuteAtomic:
             TestDatabaseWriteEffect(),
             TestExternalWriteEffect(),
             TestControlEffect(),
-            TestEvent(),
-            TestCommand(),
             Proceed(),
             write_transaction(),
         ],

@@ -13,5 +13,9 @@ class TestEvent(Event):
     pass
 
 
+class OtherEvent(Event):
+    pass
+
+
 class RequestId(MessageId):
     pass

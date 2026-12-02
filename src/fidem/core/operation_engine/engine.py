@@ -45,6 +45,7 @@ from fidem.core.operation_engine.errors import (
     MessageNotDefinedError,
     UnsupportedAtomicResultError,
     UnsupportedEffectError,
+    UnsupportedEventError,
 )
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
@@ -129,6 +130,18 @@ class _Execution:
 type _EventBuffer = MutableSequence[OutboxEvent]
 """Events published so far by a transaction or a staged handler."""
 
+
+@dataclass(frozen=True, slots=True)
+class _Publication:
+    """Events allowed in a run and where the published ones go."""
+
+    event_types: tuple[type[Event], ...]
+    events: _EventBuffer
+
+
+_NO_PUBLICATION: Final = _Publication(event_types=(), events=[])
+"""Allows no events, so its buffer stays empty and may be shared."""
+
 _HANDLED_EFFECT_TYPES: Final = (InternalEffect, ExternalEffect, DatabaseEffect)
 _ANY_EFFECT_TYPES: Final[tuple[type[Effect[Any]], ...]] = (Effect,)
 
@@ -140,19 +153,19 @@ class _EffectPlanner:
     execution: _Execution
     allowed_effect_types: tuple[type[Effect[Any]], ...]
     generate_effect_id: Callable[[], EffectId]
-    events: _EventBuffer | None = None
-    """Where the published events go, `None` forbids publishing."""
+    publication: _Publication = _NO_PUBLICATION
+    """`_run_writing_events` gives each run that may publish its own buffer."""
     in_transaction: bool = False
     proceed: Callable[[], ExecutionPlan[Any]] | None = None
     """Runs the inner part of the middleware chain, `None` outside a middleware."""
 
-    def plan(self, effect: Effect[Any]) -> Iterable[Instruction[Any]]:
-        if isinstance(effect, Proceed) and self.proceed is not None:
-            return self.proceed()
-        if isinstance(effect, Event) and self.events is not None:
-            self._publish(effect, self.events)
+    def plan(self, effect: Effect[Any] | Event) -> Iterable[Instruction[Any]]:
+        if isinstance(effect, Event):
+            self._publish(effect)
             # A buffered event needs no instruction, so the effectful gets `None` at once.
             return ()
+        if isinstance(effect, Proceed) and self.proceed is not None:
+            return self.proceed()
         if not isinstance(effect, self.allowed_effect_types):
             raise _EngineError(UnsupportedEffectError(effect))
         if isinstance(effect, DatabaseEffect) and not self.in_transaction:
@@ -179,19 +192,22 @@ class _EffectPlanner:
             self,
             allowed_effect_types=transaction.effect_types,
             # Events of a write transaction go where the events around it go.
-            events=None if transaction.read_only else self.events,
+            publication=_NO_PUBLICATION if transaction.read_only else self.publication,
             in_transaction=True,
             proceed=None,
         )
 
-    def _publish(self, event: Event, events: _EventBuffer) -> None:
+    def _publish(self, event: Event) -> None:
+        event_types = self.publication.event_types
+        if not isinstance(event, event_types):
+            raise _EngineError(UnsupportedEventError(event, event_types))
         prepared_event = self.execution.declared_events.get(type(event))
         if prepared_event is None:
             raise _EngineError(EventNotDefinedError(type(event)))
         event_def = prepared_event.event_def
         event_id = self.generate_effect_id()
         if event_def.handler_defs:
-            events.append(
+            self.publication.events.append(
                 OutboxEvent(
                     event_id=event_id,
                     source_message_id=self.execution.message_id,
@@ -224,6 +240,7 @@ class OperationEngineImpl(OperationEngine):
         type_to_command_def = self._make_type_to_def(command_defs, DuplicateCommandDefError)
         type_to_query_def = self._make_type_to_def(query_defs, DuplicateQueryDefError)
         self._check_event_defs(event_defs)
+        self._check_event_types(command_defs, event_defs)
         self._event_defs: Collection[EventDef[Any]] = tuple(event_defs)
         self._guard_container: GuardContainer = GuardContainer(
             guard_defs=guard_defs,
@@ -252,6 +269,19 @@ class OperationEngineImpl(OperationEngine):
     @staticmethod
     def _check_middleware_defs(middleware_defs: Collection[MessageMiddlewareDef]) -> None:
         check_unique(middleware_defs, lambda middleware_def: middleware_def.name, DuplicateMessageMiddlewareDefError)
+
+    @staticmethod
+    def _check_event_types(command_defs: Collection[CommandDef[Any]], event_defs: Collection[EventDef[Any]]) -> None:
+        """Each event of a handler is declared or is a base of a declared one, so a typo fails on start."""
+        declared = {base for event_def in event_defs for base in event_def.event_type.__mro__}
+        handler_defs = (
+            *command_defs,
+            *(handler_def for event_def in event_defs for handler_def in event_def.handler_defs),
+        )
+        for handler_def in handler_defs:
+            for event_type in handler_def.event_types:
+                if event_type not in declared:
+                    raise EventNotDefinedError(event_type)
 
     @staticmethod
     def _check_event_defs(event_defs: Collection[EventDef[Any]]) -> None:
@@ -418,10 +448,10 @@ def _run_handler[MessageDefT: _AnyMessageDef](
 ) -> ExecutionPlan[Any]:
     handler = prepared_message.handler
     match prepared_message.message_def:
-        case AtomicCommandDef() | AtomicEventHandlerDef():
-            return _run_atomic_handler(handler, execution)
-        case StagedCommandDef() | StagedEventHandlerDef():
-            return _run_staged_handler(handler, execution)
+        case AtomicCommandDef() | AtomicEventHandlerDef() as message_def:
+            return _run_atomic_handler(handler, tuple(message_def.event_types), execution)
+        case StagedCommandDef() | StagedEventHandlerDef() as message_def:
+            return _run_staged_handler(handler, tuple(message_def.event_types), execution)
         case QueryDef():
             return _run_query_handler(handler, execution)
 
@@ -436,17 +466,29 @@ def _run_query_handler(handler: GuardedFunction, execution: _Execution) -> Execu
     return (yield from _run(handler.call(execution.values), planner))
 
 
-def _run_staged_handler(handler: GuardedFunction, execution: _Execution) -> ExecutionPlan[Any]:
+def _run_staged_handler(
+    handler: GuardedFunction,
+    event_types: tuple[type[Event], ...],
+    execution: _Execution,
+) -> ExecutionPlan[Any]:
     planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=_ANY_EFFECT_TYPES,
         generate_effect_id=execution.effect_ids(HANDLER_STREAM),
     )
     # Each run buffers its own events, so a failed run publishes nothing.
-    return _run_writing_events(lambda planner: _run(handler.call(execution.values), planner), planner)
+    return _run_writing_events(
+        run=lambda planner: _run(handler.call(execution.values), planner),
+        planner=planner,
+        event_types=event_types,
+    )
 
 
-def _run_atomic_handler(handler: GuardedFunction, execution: _Execution) -> ExecutionPlan[Any]:
+def _run_atomic_handler(
+    handler: GuardedFunction,
+    event_types: tuple[type[Event], ...],
+    execution: _Execution,
+) -> ExecutionPlan[Any]:
     # The write continues the ids of the reads, as if the handler yielded it.
     read_planner = _EffectPlanner(
         execution=execution,
@@ -462,6 +504,7 @@ def _run_atomic_handler(handler: GuardedFunction, execution: _Execution) -> Exec
         transaction_plan = _run_writing_events(
             run=partial(_run_transaction, write),
             planner=read_planner.for_transaction(write.transaction),
+            event_types=event_types,
         )
         return (yield RunTransactionInstruction(transaction=write.transaction, plan=transaction_plan))
     if isinstance(write, ExternalWriteEffect):
@@ -473,10 +516,11 @@ def _run_atomic_handler(handler: GuardedFunction, execution: _Execution) -> Exec
 def _run_writing_events[ResultT](
     run: Callable[[_EffectPlanner], ExecutionPlan[ResultT]],
     planner: _EffectPlanner,
+    event_types: tuple[type[Event], ...],
 ) -> ExecutionPlan[ResultT]:
-    """Runs the plan and then writes the events it published to the outbox."""
+    """Runs the plan that may publish the events and then writes the published ones to the outbox."""
     events: _EventBuffer = []
-    publishing_planner = replace(planner, events=events)
+    publishing_planner = replace(planner, publication=_Publication(event_types=event_types, events=events))
     result = yield from run(publishing_planner)
     if events:
         yield from publishing_planner.plan(WriteOutboxEffect(events=tuple(events)))
@@ -492,7 +536,10 @@ def _run_transaction(
     return (yield from _run(effectful, planner))
 
 
-def _run[ResultT](effectful: Effectful[ResultT, Effect[Any]], planner: _EffectPlanner) -> ExecutionPlan[ResultT]:
+def _run[ResultT](
+    effectful: Effectful[ResultT, Effect[Any] | Event],
+    planner: _EffectPlanner,
+) -> ExecutionPlan[ResultT]:
     try:
         effect = effectful.send(None)
         while True:

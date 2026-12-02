@@ -1,9 +1,9 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
-from fidem.core.effects import ControlEffect, Effectful, HandledEffect
+from fidem.core.effects import ControlEffect, Effectful
 from fidem.core.messages import (
     AtomicHandler,
     Command,
@@ -13,9 +13,9 @@ from fidem.core.messages import (
     MessageVersion,
     Query,
     QueryHandler,
+    StagedEffect,
     StagedHandler,
 )
-from fidem.core.transactions import ReadTransactionEffect, WriteTransactionEffect
 
 __all__ = [
     "AnyEventHandlerDef",
@@ -47,7 +47,7 @@ class Proceed(ControlEffect[Any]):
     """Runs the inner part of the middleware chain and returns its result."""
 
 
-type MessageMiddlewareEffect = HandledEffect[Any] | ReadTransactionEffect[Any] | WriteTransactionEffect[Any] | Proceed
+type MessageMiddlewareEffect = StagedEffect | Proceed
 """Effects a message middleware may yield, its write transactions publish no events."""
 type MessageMiddlewareEffectful[ResultT] = Effectful[ResultT, MessageMiddlewareEffect]
 """The generator of a message middleware."""
@@ -73,6 +73,8 @@ class _CommandDef[ResultT, CommandHandlerT: Callable[..., Effectful[Any, Any]]]:
     middleware_defs: Sequence[MessageMiddlewareDef] | None = None
     """Replace the engine middlewares, `None` keeps them."""
     execution_mode: ExecutionMode = ExecutionMode.EPHEMERAL
+    event_types: Collection[type[Event]] = ()
+    """Events the handler publishes, each published event is an instance of one of them."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +108,8 @@ class EventHandlerDef[EventHandlerT: Callable[..., Effectful[Any, Any]]]:
     middleware_defs: Sequence[MessageMiddlewareDef] | None = None
     """Replace the engine middlewares, `None` keeps them."""
     execution_mode: ExecutionMode = ExecutionMode.EPHEMERAL
+    event_types: Collection[type[Event]] = ()
+    """Events the handler publishes, each published event is an instance of one of them."""
 
 
 @dataclass(frozen=True, slots=True)
