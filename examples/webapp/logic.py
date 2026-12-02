@@ -62,6 +62,7 @@ from fidem import (
     event_handler,
     guard,
     guard_input,
+    query,
     query_handler,
 )
 
@@ -119,16 +120,19 @@ class TransferCommand(Command[Transfer]):
     amount: Amount
 
 
+@query("me")
 @dataclass(frozen=True, slots=True)
 class MeQuery(Query[User]):
     pass
 
 
+@query("list_transfers")
 @dataclass(frozen=True, slots=True)
 class ListTransfersQuery(Query[Sequence[Transfer]]):
     pass
 
 
+@query("list_activity")
 @dataclass(frozen=True, slots=True)
 class ListActivityQuery(Query[Sequence[Activity]]):
     pass

@@ -10,6 +10,7 @@ from fidem.core.guards import GuardDef
 from fidem.core.messages import AtomicEffectful, Command, MessageId, QueryEffect
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
+    EventDef,
     ExecutionMode,
     MessageMiddlewareDef,
     MessageMiddlewareEffectful,
@@ -18,7 +19,7 @@ from fidem.core.operation_engine.definitions import (
 )
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.errors import (
-    DuplicateCommandDefError,
+    DuplicateMessageDefError,
     MessageNotDefinedError,
     UnsupportedAtomicResultError,
     UnsupportedEffectError,
@@ -46,7 +47,7 @@ from tests.effects import (
     TestInternalEffect,
 )
 from tests.ids import type_name
-from tests.messages import TestCommand
+from tests.messages import TestCommand, TestEvent
 from tests.transactions import read_transaction, write_transaction
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
@@ -530,10 +531,29 @@ class TestCommandDefinition:
             StagedCommandDef("other", OtherCommand, handle_with_three_effects),
         ]
 
-        with pytest.raises(DuplicateCommandDefError) as exc_info:
+        with pytest.raises(DuplicateMessageDefError) as exc_info:
             OperationEngineImpl(command_defs=duplicate_command_defs + other_command_defs)
 
         assert exc_info.value.args == (duplicate_command_defs,)
+
+    def test_raises_duplicate_message_def_error_when_define_commands_with_same_name(self) -> None:
+        class OtherCommand(Command[str]):
+            pass
+
+        command_defs = [
+            StagedCommandDef("test", TestCommand, handle_with_three_effects),
+            StagedCommandDef("test", OtherCommand, handle_with_three_effects),
+        ]
+
+        with pytest.raises(DuplicateMessageDefError) as exc_info:
+            OperationEngineImpl(command_defs=command_defs)
+
+        assert exc_info.value.args == (command_defs,)
+
+    def test_allows_event_with_same_name_as_command(self) -> None:
+        command_def = StagedCommandDef("test", TestCommand, handle_with_three_effects)
+
+        OperationEngineImpl(command_defs=[command_def], event_defs=[EventDef("test", TestEvent)])
 
     def test_raises_unsupported_function_error_when_handler_is_not_generator_function(self) -> None:
         def handler() -> str:

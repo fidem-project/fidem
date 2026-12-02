@@ -19,6 +19,7 @@ from fidem._decorators import (
     guard,
     guard_input,
     middleware,
+    query,
     query_handler,
 )
 from fidem._dependencies import (
@@ -184,5 +185,6 @@ __all__ = [
     "guard_input",
     "instance",
     "middleware",
+    "query",
     "query_handler",
 ]

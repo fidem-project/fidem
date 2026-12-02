@@ -72,6 +72,7 @@ __all__ = [
     "message_middleware_def",
     "message_middleware_defs",
     "middleware",
+    "query",
     "query_handler",
 ]
 
@@ -166,6 +167,15 @@ def command[CommandT: type[Command[Any]]](
 ) -> Callable[[CommandT], CommandT]:
     """Declares the stable name and the version of a command class for serialization and storage."""
     return lambda command_type: _marked(command_type, _NameMark(name=name, version=version))
+
+
+def query[QueryT: type[Query[Any]]](
+    name: MessageName,
+    *,
+    version: MessageVersion = 1,
+) -> Callable[[QueryT], QueryT]:
+    """Declares the stable name and the version of a query class, the query is addressed by them from outside."""
+    return lambda query_type: _marked(query_type, _NameMark(name=name, version=version))
 
 
 def event[EventT: type[Event]](
@@ -353,9 +363,13 @@ class _QueryHandlerMark(_DefinitionMark):
     middlewares: MessageMiddlewares | None
 
     def resolve(self, function: Any, /) -> QueryDef[Any]:
+        query_type = _handled_type(function, Query)
+        declared = _required_name(function, query_type)
         return QueryDef(
-            message_type=_handled_type(function, Query),
+            name=declared.name,
+            message_type=query_type,
             handler=as_effectful(function),
+            version=declared.version,
             middleware_defs=_optional_message_middleware_defs(self.middlewares),
         )
 

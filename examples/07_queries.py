@@ -34,6 +34,7 @@ from fidem import (
     dependency,
     effect,
     effect_handler,
+    query,
     query_handler,
 )
 from fidem.ext.asyncpg import AsyncpgDatabase, AsyncpgTransactionOptions
@@ -152,6 +153,7 @@ class TransferCommand(Command[Transfer]):
     amount: Decimal
 
 
+@query("get_statement")
 @dataclass(frozen=True, slots=True)
 class GetStatementQuery(Query[Statement]):
     account_id: str
