@@ -7,8 +7,8 @@ from typing import Any
 from fidem.core.di.core import BoundFunction, DependencyKey
 from fidem.core.guards import GuardModel
 from fidem.core.messages import Event
-from fidem.core.middlewares import MiddlewareName
-from fidem.core.operation_engine.definitions import AnyEventHandlerDef, EventDef, MessageDef
+from fidem.core.middlewares import MiddlewareDef, MiddlewareName
+from fidem.core.operation_engine.definitions import AnyEventHandlerDef, EventDef, MessageDef, MessageMiddleware
 
 __all__ = [
     "EventModel",
@@ -59,3 +59,5 @@ class OperationEngineModel:
     guards: Sequence[GuardModel]
     inputs: Sequence[DependencyKey]
     """Declared inputs of the guards."""
+    middlewares: Sequence[MiddlewareDef[MessageMiddleware]]
+    """The engine middlewares, the handlers without own ones run them."""

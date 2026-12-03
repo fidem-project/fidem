@@ -19,6 +19,7 @@ from fidem.core import (
 from fidem.core.di.core import MESSAGE_KEY
 from fidem.core.di.effects import EFFECT_ID_KEY, EFFECT_KEY
 from fidem.ext.asyncpg import AsyncpgOutbox
+from fidem.ext.dashboard.agent import AGENT_NAME
 from tests.models import bindings
 
 SESSION_KEY = DependencyKey(name="current_session", type=Session)
@@ -80,3 +81,10 @@ class TestRoles:
     def test_runs_outbox_dispatcher_only_in_worker(self) -> None:
         assert services(make_model("web")) == []
         assert services(make_model("worker")) == [DISPATCHER_NAME]
+
+
+class TestDashboard:
+    def test_runs_agent_only_with_url_of_dashboard(self) -> None:
+        settings = Settings(database_url="postgresql://unused", dashboard_url="ws://dashboard/agent")
+
+        assert services(create_fidem(settings, AsyncpgOutbox().writer, role="web").model) == [AGENT_NAME]

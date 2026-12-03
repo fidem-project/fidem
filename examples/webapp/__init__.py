@@ -11,7 +11,8 @@ Start PostgreSQL, apply the migrations and run both processes:
     uv run uvicorn examples.webapp.web:create_app --factory
     uv run python -m examples.webapp.worker
 
-Another server is set with `DATABASE_URL`. Try the API in the browser at http://localhost:8000/docs or with curl:
+Another server is set with `DATABASE_URL`. Both processes connect to the dashboard when `DASHBOARD_URL` is set,
+with the token from `DASHBOARD_TOKEN`. Try the API in the browser at http://localhost:8000/docs or with curl:
 
     curl -X POST localhost:8000/users -H 'Content-Type: application/json' \\
         -d '{"email": "alice@example.com", "password": "alice-secret"}'
