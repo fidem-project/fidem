@@ -85,6 +85,9 @@ async def handle_get_deliveries(connection: Connection, effect: GetDeliveriesEff
 async def main() -> None:
     outbox = AsyncpgOutbox(DISPATCHER_OPTIONS)
     fidem = Fidem(
+        name="events-in-postgres",
+        version="1",
+        role="main",
         modules=[common],
         definitions=[
             handle_save_user,

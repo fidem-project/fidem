@@ -14,6 +14,7 @@ __all__ = [
     "MESSAGE_ID_KEY",
     "MESSAGE_KEY",
     "AmbiguousDependencyError",
+    "BoundFunction",
     "BoundProvider",
     "DependencyArgument",
     "DependencyCycleError",
@@ -169,6 +170,17 @@ def get_arguments(
     dependencies: Mapping[DependencyKey, object],
 ) -> Mapping[ParameterName, object]:
     return {argument.parameter: argument.get(dependencies) for argument in arguments}
+
+
+@dataclass(slots=True, frozen=True)
+class BoundFunction:
+    """A function whose parameters are bound to dependencies."""
+
+    function: Callable[..., Any]
+    arguments: Sequence[DependencyArgument]
+
+    def call(self, dependencies: Mapping[DependencyKey, object]) -> Any:
+        return self.function(**get_arguments(self.arguments, dependencies))
 
 
 @dataclass(slots=True, frozen=True)

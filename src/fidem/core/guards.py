@@ -6,8 +6,8 @@ from fidem.core._validation import check_unique
 from fidem.core.di.core import (
     MESSAGE_ID_KEY,
     MESSAGE_KEY,
+    BoundFunction,
     BoundProvider,
-    DependencyArgument,
     DependencyGraph,
     DependencyKey,
     DependencyName,
@@ -30,10 +30,10 @@ __all__ = [
     "GuardDef",
     "GuardInputDef",
     "GuardInputNotDefinedError",
+    "GuardModel",
     "GuardProvider",
     "GuardResolutionStep",
     "GuardValues",
-    "GuardedFunction",
     "MissingGuardInputError",
     "PreparedGuards",
     "UnsupportedGuardInputTypeError",
@@ -124,21 +124,19 @@ class GuardResolutionStep(BoundProvider[GuardProvider]):
 
 
 @dataclass(slots=True, frozen=True)
-class GuardedFunction:
-    """A function that gets the guard values."""
-
-    function: Callable[..., Effectful[Any, Any]]
-    arguments: Sequence[DependencyArgument]
-
-    def call(self, values: GuardValues) -> Effectful[Any, Any]:
-        return self.function(**get_arguments(self.arguments, values))
+class GuardModel:
+    key: DependencyKey
+    """The name of the guard and the type of its value."""
+    guard: BoundFunction
+    """The guard with its parameters bound for any message."""
 
 
 @dataclass(slots=True, frozen=True)
 class PreparedGuards:
     steps: Sequence[GuardResolutionStep]
     """Guards the functions need, each one after its guards."""
-    functions: Sequence[GuardedFunction]
+    functions: Sequence[BoundFunction]
+    """The functions with their parameters bound to the guard values."""
     input_keys: Collection[DependencyKey]
     """Inputs the guards need."""
 
@@ -200,6 +198,17 @@ class GuardContainer:
             # A protocol that is not runtime checkable or a special form such as `Any` is a class too.
             raise UnsupportedGuardInputTypeError(input_type) from exc
         return input_type
+
+    @property
+    def guards(self) -> Sequence[GuardModel]:
+        return tuple(
+            GuardModel(key=key, guard=BoundFunction(function=provider.guard, arguments=self._graph.arguments[key]))
+            for key, provider in self._graph.providers.items()
+        )
+
+    @property
+    def input_keys(self) -> Sequence[DependencyKey]:
+        return tuple(self._type_to_input_key.values())
 
     def prepare(
         self,
@@ -271,9 +280,9 @@ class GuardContainer:
         self,
         message_type: type[Message[Any]],
         function: Callable[..., Effectful[Any, Any]],
-    ) -> GuardedFunction:
+    ) -> BoundFunction:
         check_generator_function(function)
-        return GuardedFunction(
+        return BoundFunction(
             function=function,
             arguments=self._graph.bind(
                 consumer=function,

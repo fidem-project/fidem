@@ -213,8 +213,8 @@ class TestAsyncpgOutboxDispatcher:
             work=work,
             options=OutboxDispatcherOptions(retry_policy=RetryPolicy(max_attempts=1)),
         )
-        [event_def] = environment.event_defs
-        [row_id] = await insert_rows(outbox_pool, event_def)
+        [event] = environment.model.operation_engine.events
+        [row_id] = await insert_rows(outbox_pool, event.definition)
         source_message_id = uuid4().hex
         # The last attempt took the row and its process crashed before the result.
         await outbox_pool.execute(

@@ -5,7 +5,7 @@ from typing import Any
 
 from fidem.core.effects import Effect, Effectful, EffectId, HandledEffect
 from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
-from fidem.core.operation_engine.definitions import EventDef
+from fidem.core.operation_engine.model import OperationEngineModel
 from fidem.core.transactions import AnyTransaction
 
 __all__ = [
@@ -52,8 +52,8 @@ class RunTransactionInstruction[ResultT](Instruction[ResultT]):
 class OperationEngine(ABC):
     @property
     @abstractmethod
-    def event_defs(self) -> Collection[EventDef[Any]]:
-        """Declared events, by which a delivery finds the type of its event and its handlers."""
+    def model(self) -> OperationEngineModel:
+        """The resolved links of the definitions, built once on creation."""
         raise NotImplementedError
 
     @abstractmethod

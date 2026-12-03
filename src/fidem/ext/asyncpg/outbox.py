@@ -329,6 +329,10 @@ class AsyncpgOutbox(Bundle):
         pool: Pool,
         serializer: Serializer,
     ) -> AsyncIterator[OutboxDispatcher]:
-        store = AsyncpgOutboxStore(pool=pool, serializer=serializer, event_defs=environment.event_defs)
+        store = AsyncpgOutboxStore(
+            pool=pool,
+            serializer=serializer,
+            event_defs=[event.definition for event in environment.model.operation_engine.events],
+        )
         async with store, OutboxDispatcher(store=store, environment=environment, options=self._options) as running:
             yield running

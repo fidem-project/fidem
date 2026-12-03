@@ -1,3 +1,5 @@
+from typing import Final
+
 from examples import webapp
 from examples.webapp.postgres import pool
 from examples.webapp.settings import Settings
@@ -9,10 +11,15 @@ __all__ = [
     "create_fidem",
 ]
 
+_VERSION: Final = "1.0.0"
 
-def create_fidem(settings: Settings, outbox: Definition) -> Fidem:
+
+def create_fidem(settings: Settings, outbox: Definition, role: str) -> Fidem:
     """The web process writes events with `outbox.writer`, the worker dispatches them with the whole outbox."""
     return Fidem(
+        name="wallets",
+        version=_VERSION,
+        role=role,
         modules=[webapp],
         definitions=[
             instance(settings),

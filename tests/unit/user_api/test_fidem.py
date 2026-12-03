@@ -6,6 +6,7 @@ from typing import Final
 import pytest
 
 from fidem import (
+    ApplicationInfo,
     Bundle,
     Command,
     Effectful,
@@ -38,6 +39,7 @@ from fidem import (
     query_handler,
 )
 from fidem.core import (
+    DependencyKey,
     DuplicateEventDefError,
     EffectDef,
     EventDef,
@@ -51,6 +53,7 @@ from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import UnsupportedDefinitionError
 from fidem.ext.memory import MemoryOutbox
+from tests.applications import make_fidem
 from tests.unit.user_api.packages import app
 from tests.unit.user_api.packages.app.messages import ChargeCommand
 
@@ -137,13 +140,13 @@ def make_outbox() -> MemoryOutbox:
 
 class TestHandle:
     async def test_runs_command_with_message_id(self) -> None:
-        async with Fidem(definitions=[greet, handle_greeting]) as fidem:
+        async with make_fidem(definitions=[greet, handle_greeting]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
         assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_runs_query(self) -> None:
-        async with Fidem(definitions=[get_greeting, handle_greeting]) as fidem:
+        async with make_fidem(definitions=[get_greeting, handle_greeting]) as fidem:
             result = await fidem.handle(GreetQuery("Alice"))
 
         assert result == "hello, Alice"
@@ -159,16 +162,40 @@ class TestHandle:
             yield from ()
             return f"{user.name} greets {command.name}"
 
-        async with Fidem(definitions=[greet_user, current_user, Token]) as fidem:
+        async with make_fidem(definitions=[greet_user, current_user, Token]) as fidem:
             result = await fidem.handle(GreetCommand("Bob"), Token("Alice"))
 
         assert result == "Alice greets Bob"
 
     def test_hides_methods_of_environment_for_framework_only(self) -> None:
-        fidem = Fidem()
+        fidem = make_fidem()
 
         assert not hasattr(fidem, "deliver")
         assert not hasattr(fidem, "event_defs")
+
+
+class TestApplication:
+    async def test_puts_name_version_and_role_into_dependencies(self) -> None:
+        @effect_handler
+        async def greet_from_application(effect: GreetingEffect, application: ApplicationInfo) -> str:
+            return f"hello, {effect.name}, from {application.name} {application.version} {application.role}"
+
+        fidem = Fidem(name="greeter", version="2.1", role="worker", definitions=[get_greeting, greet_from_application])
+        async with fidem:
+            result = await fidem.handle(GreetQuery("Alice"))
+
+        assert result == "hello, Alice, from greeter 2.1 worker"
+
+    def test_exposes_model_of_application(self) -> None:
+        fidem = make_fidem(definitions=[greet, handle_greeting], stdlib=False)
+
+        model = fidem.model
+
+        assert [message.definition.message_type for message in model.operation_engine.messages] == [GreetCommand]
+        assert [effect.definition.effect_type for effect in model.effects] == [GreetingEffect]
+        assert DependencyKey(name="fidem.application", type=ApplicationInfo) in {
+            dependency.key for dependency in model.dependencies
+        }
 
 
 class TestPlainFunctions:
@@ -181,7 +208,7 @@ class TestPlainFunctions:
         def greet_user(command: GreetCommand, user: User) -> str:
             return f"{user.name} greets {command.name}"
 
-        async with Fidem(definitions=[greet_user, current_user, Token]) as fidem:
+        async with make_fidem(definitions=[greet_user, current_user, Token]) as fidem:
             result = await fidem.handle(GreetCommand("Bob"), Token("Alice"))
 
         assert result == "Alice greets Bob"
@@ -195,7 +222,7 @@ class TestPlainFunctions:
         async def handle_send(effect: SendEffect) -> str:
             return f"sent to {effect.name}"
 
-        async with Fidem(definitions=[send, handle_send]) as fidem:
+        async with make_fidem(definitions=[send, handle_send]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert result == "sent to Alice"
@@ -205,7 +232,7 @@ class TestPlainFunctions:
             return "cached"
 
         with pytest.raises(UnsupportedFunctionError):
-            Fidem(definitions=[greet], middlewares=[plain])  # pyright: ignore[reportArgumentType] - checked at runtime
+            make_fidem(definitions=[greet], middlewares=[plain])  # pyright: ignore[reportArgumentType] - checked at runtime
 
     def test_raises_unsupported_function_error_for_async_guard(self) -> None:
         @guard
@@ -217,7 +244,7 @@ class TestPlainFunctions:
             raise NotImplementedError
 
         with pytest.raises(UnsupportedFunctionError):
-            Fidem(definitions=[greet_user, current_user, Token])
+            make_fidem(definitions=[greet_user, current_user, Token])
 
 
 class TestDependencies:
@@ -231,7 +258,7 @@ class TestDependencies:
             return f"{greeting.text}, {effect.name}{punctuation.mark}"
 
         definitions = [get_greeting, handle, greeting, instance(Punctuation("!"))]
-        async with Fidem(definitions=definitions) as fidem:
+        async with make_fidem(definitions=definitions) as fidem:
             result = await fidem.handle(GreetQuery("Alice"))
 
         assert result == "hi, Alice!"
@@ -249,7 +276,7 @@ class TestDependencies:
         async def handle(effect: GreetingEffect, casual: Greeting) -> str:
             return f"{casual.text}, {effect.name}"
 
-        async with Fidem(definitions=[get_greeting, handle, formal, casual]) as fidem:
+        async with make_fidem(definitions=[get_greeting, handle, formal, casual]) as fidem:
             result = await fidem.handle(GreetQuery("Alice"))
 
         assert result == "hi, Alice"
@@ -261,7 +288,7 @@ class TestStdlib:
         def now(command: GreetCommand) -> StagedEffectful[datetime]:
             return (yield from NowEffect())
 
-        async with Fidem(definitions=[now]) as fidem:
+        async with make_fidem(definitions=[now]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert isinstance(result, datetime)
@@ -271,7 +298,7 @@ class TestStdlib:
         def now(command: GreetCommand) -> StagedEffectful[datetime]:
             return (yield from NowEffect())
 
-        async with Fidem(definitions=[now], stdlib=False) as fidem:
+        async with make_fidem(definitions=[now], stdlib=False) as fidem:
             with pytest.raises(EffectNotDefinedError):
                 await fidem.handle(GreetCommand("Alice"))
 
@@ -281,13 +308,13 @@ class TestDefinitions:
         async def greet_in_core(effect: GreetingEffect) -> str:
             return f"hi, {effect.name}"
 
-        async with Fidem(definitions=[greet, EffectDef("greeting", GreetingEffect, greet_in_core)]) as fidem:
+        async with make_fidem(definitions=[greet, EffectDef("greeting", GreetingEffect, greet_in_core)]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
         assert result == f"hi, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_counts_declaration_given_twice_once(self) -> None:
-        async with Fidem(definitions=[greet, greet, handle_greeting]) as fidem:
+        async with make_fidem(definitions=[greet, greet, handle_greeting]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
         assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
@@ -312,7 +339,7 @@ class TestDefinitions:
 
         outbox = make_outbox()
         definitions = [publish, first, second, outbox]
-        async with Fidem(definitions=definitions) as fidem:
+        async with make_fidem(definitions=definitions) as fidem:
             await fidem.handle(GreetCommand("Alice"))
             await outbox.drain()
 
@@ -326,7 +353,7 @@ class TestDefinitions:
 
         outbox = make_outbox()
         definitions = [publish, GreetedEvent, outbox]
-        async with Fidem(definitions=definitions) as fidem:
+        async with make_fidem(definitions=definitions) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert result == "Alice"
@@ -340,24 +367,24 @@ class TestDefinitions:
         other_def = EventDef("other", GreetedEvent, handler_defs=[StagedEventHandlerDef("record", record)])
 
         with pytest.raises(DuplicateEventDefError):
-            Fidem(definitions=[GreetedEvent, other_def])
+            make_fidem(definitions=[GreetedEvent, other_def])
 
     def test_raises_unsupported_definition_error_for_class_without_definition(self) -> None:
         with pytest.raises(UnsupportedDefinitionError) as exc_info:
-            Fidem(definitions=[GreetCommand])
+            make_fidem(definitions=[GreetCommand])
 
         assert exc_info.value.args == (GreetCommand,)
 
 
 class TestBundle:
     async def test_adds_contents_of_bundles_nested_in_each_other(self) -> None:
-        async with Fidem(definitions=[Bundle(greet, Bundle(handle_greeting))]) as fidem:
+        async with make_fidem(definitions=[Bundle(greet, Bundle(handle_greeting))]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
         assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
 
     async def test_counts_definition_given_in_bundle_and_by_itself_once(self) -> None:
-        async with Fidem(definitions=[Bundle(greet, handle_greeting), greet]) as fidem:
+        async with make_fidem(definitions=[Bundle(greet, handle_greeting), greet]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
         assert result == f"hello, Alice in {REQUEST_MESSAGE_ID}"
@@ -365,13 +392,13 @@ class TestBundle:
 
 class TestModules:
     async def test_runs_discovered_handler_once_though_it_is_found_twice(self) -> None:
-        async with Fidem(modules=[app]) as fidem:
+        async with make_fidem(modules=[app]) as fidem:
             result = await fidem.handle(ChargeCommand(10))
 
         assert result == "charged 10"
 
     async def test_adds_discovered_definitions_to_given_ones(self) -> None:
-        async with Fidem(modules=[app], definitions=[greet, handle_greeting]) as fidem:
+        async with make_fidem(modules=[app], definitions=[greet, handle_greeting]) as fidem:
             charged = await fidem.handle(ChargeCommand(10))
             greeted = await fidem.handle(GreetCommand("Alice"), message_id=REQUEST_KEY)
 
@@ -390,7 +417,7 @@ class TestMiddlewares:
             calls.names.append("inner")
             return (yield from Proceed())
 
-        async with Fidem(definitions=[greet, handle_greeting], middlewares=[outer, inner]) as fidem:
+        async with make_fidem(definitions=[greet, handle_greeting], middlewares=[outer, inner]) as fidem:
             await fidem.handle(GreetCommand("Alice"))
 
         assert calls.names == ["outer", "inner"]
@@ -401,7 +428,7 @@ class TestMiddlewares:
             return "cached"
 
         middleware_def = MiddlewareDef(name="cache", middleware=cached)
-        async with Fidem(definitions=[greet], middlewares=[middleware_def]) as fidem:
+        async with make_fidem(definitions=[greet], middlewares=[middleware_def]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert result == "cached"
@@ -412,7 +439,7 @@ class TestMiddlewares:
             yield from ()
             return "cached"
 
-        async with Fidem(definitions=[greet], middlewares=[cached]) as fidem:
+        async with make_fidem(definitions=[greet], middlewares=[cached]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert result == "cached"
@@ -424,7 +451,7 @@ class TestMiddlewares:
             return "cached"
 
         with pytest.raises(UnsupportedDefinitionError):
-            Fidem(definitions=[cached])
+            make_fidem(definitions=[cached])
 
     async def test_runs_effect_middlewares(self) -> None:
         calls = Calls()
@@ -434,7 +461,7 @@ class TestMiddlewares:
             calls.names.append(type(effect_call.effect).__name__)
             return await call_next()
 
-        async with Fidem(definitions=[greet, handle_greeting], effect_middlewares=[record]) as fidem:
+        async with make_fidem(definitions=[greet, handle_greeting], effect_middlewares=[record]) as fidem:
             await fidem.handle(GreetCommand("Alice"))
 
         assert calls.names == ["GreetingEffect"]
@@ -449,7 +476,7 @@ class TestMiddlewares:
             yield from ()
             return command.name
 
-        async with Fidem(definitions=[greet_without_middlewares], middlewares=[failing]) as fidem:
+        async with make_fidem(definitions=[greet_without_middlewares], middlewares=[failing]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
         assert result == "Alice"

@@ -42,7 +42,7 @@ async def client(pool: Pool, postgres_dsn: str) -> AsyncIterator[AsyncClient]:
     app = create_app(settings)
     async with (
         app.router.lifespan_context(app),
-        create_fidem(settings, AsyncpgOutbox()),
+        create_fidem(settings, AsyncpgOutbox(), role="worker"),
         AsyncClient(transport=ASGITransport(app), base_url="http://webapp") as client,
     ):
         yield client

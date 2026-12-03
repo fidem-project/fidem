@@ -1,11 +1,12 @@
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import Mock
 
+from fidem.core.di.core import DependencyKey
 from fidem.core.effects import EffectId
+from fidem.core.environment import Environment
 from fidem.core.messages import MessageId
-from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
     EffectCall,
@@ -15,6 +16,9 @@ from fidem.core.operation_engine.instructions import (
 )
 from tests.effects import TestInternalEffect
 from tests.messages import TestCommand
+
+ENVIRONMENT_KEY = DependencyKey(name="environment", type=Environment)
+"""The builtin dependency of services."""
 
 
 class Resource:
@@ -29,12 +33,10 @@ class Config:
 def make_operation_engine_mock(
     execution_plan: Callable[..., ExecutionPlan[Any]] | None = None,
     deliver_plan: Callable[..., ExecutionPlan[None]] | None = None,
-    event_defs: Collection[EventDef[Any]] = (),
 ) -> Mock:
     operation_engine_mock = Mock(spec=OperationEngine)
     operation_engine_mock.handle.side_effect = execution_plan
     operation_engine_mock.deliver.side_effect = deliver_plan
-    operation_engine_mock.event_defs = event_defs
     return operation_engine_mock
 
 

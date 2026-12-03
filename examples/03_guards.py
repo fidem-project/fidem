@@ -146,6 +146,9 @@ def rename_user(admin: Admin, command: RenameUserCommand) -> StagedEffectful[Use
 
 async def main() -> None:
     fidem = Fidem(
+        name="guards",
+        version="1",
+        role="main",
         definitions=[
             rename_user,
             AccessToken,

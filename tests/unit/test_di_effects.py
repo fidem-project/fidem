@@ -108,7 +108,7 @@ class TestEffectProvider:
 
         events: MutableSequence[str] = []
         result = Service()
-        context_manager = EffectProvider.make(EffectDependencyDef("service", service)).factory(other=OtherService())
+        context_manager = EffectProvider.make(EffectDependencyDef("service", service)).open(other=OtherService())
 
         dependency = await context_manager.__aenter__()
         events_after_enter = list(events)
@@ -1079,7 +1079,7 @@ async def add_dependency(
     factory: DependencyFactory[Service],
     key: DependencyKey = EFFECT_KEY,
 ) -> None:
-    await scope.enter(key, EffectProvider.make(EffectDependencyDef("factory", factory)).factory)
+    await scope.enter(key, EffectProvider.make(EffectDependencyDef("factory", factory)).open)
 
 
 def make_recording_factory(events: MutableSequence[str], name: str) -> DependencyFactory[Service]:

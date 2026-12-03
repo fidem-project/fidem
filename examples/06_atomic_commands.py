@@ -182,6 +182,9 @@ def get_account(query: GetAccountQuery) -> QueryEffectful[Account]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="atomic-commands",
+        version="1",
+        role="main",
         definitions=[
             transfer,
             get_account,

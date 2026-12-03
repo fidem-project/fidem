@@ -134,6 +134,9 @@ def convert(command: ConvertCommand) -> StagedEffectful[float]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="message-middlewares",
+        version="1",
+        role="main",
         definitions=[convert, handle_get_cached, handle_set_cached, handle_log, handle_fetch_rate],
         # The first middleware is the outer one, so a cache hit skips the retries.
         middlewares=[cache, make_retry(attempts=3)],
