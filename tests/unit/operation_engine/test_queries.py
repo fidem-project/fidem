@@ -6,8 +6,9 @@ import pytest
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
 from fidem.core.messages import MessageId, Query, QueryEffect, QueryEffectful
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
-    MessageMiddlewareDef,
+    MessageMiddleware,
     MessageMiddlewareEffectful,
     Proceed,
     QueryDef,
@@ -49,7 +50,7 @@ class TestExecuteQuery:
         calls: MutableSequence[tuple[MessageId, TestQuery, Service]] = []
         read = TestExternalReadEffect()
         query = TestQuery()
-        engine = make_query_engine(handler, guard_defs=[GuardDef(service)])
+        engine = make_query_engine(handler, guard_defs=[GuardDef("service", service)])
 
         assert_generator(
             generator=engine.handle(query, MESSAGE_ID),
@@ -91,7 +92,7 @@ class TestExecuteQuery:
     )
     def test_uses_engine_middlewares_unless_query_def_replaces_them(
         self,
-        query_middleware_defs: Sequence[MessageMiddlewareDef] | None,
+        query_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None,
         expected_result: str,
     ) -> None:
         def engine_middleware() -> MessageMiddlewareEffectful[str]:
@@ -103,7 +104,7 @@ class TestExecuteQuery:
 
         engine = make_query_engine(
             handler=handler,
-            middleware_defs=[MessageMiddlewareDef("engine", engine_middleware)],
+            middleware_defs=[MiddlewareDef("engine", engine_middleware)],
             query_middleware_defs=query_middleware_defs,
         )
 
@@ -121,7 +122,7 @@ class TestExecuteQuery:
             return "query_result"
 
         effect_types: MutableSequence[type[Effect[Any]]] = []
-        engine = make_query_engine(handler, middleware_defs=[MessageMiddlewareDef("cache", middleware)])
+        engine = make_query_engine(handler, middleware_defs=[MiddlewareDef("cache", middleware)])
 
         result = run_plan(
             execution_plan=engine.handle(TestQuery(), MESSAGE_ID),

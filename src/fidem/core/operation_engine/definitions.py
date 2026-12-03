@@ -16,6 +16,7 @@ from fidem.core.messages import (
     StagedEffect,
     StagedHandler,
 )
+from fidem.core.middlewares import MiddlewareDef
 
 __all__ = [
     "AnyEventHandlerDef",
@@ -27,10 +28,8 @@ __all__ = [
     "ExecutionMode",
     "MessageDef",
     "MessageMiddleware",
-    "MessageMiddlewareDef",
     "MessageMiddlewareEffect",
     "MessageMiddlewareEffectful",
-    "MiddlewareName",
     "Proceed",
     "QueryDef",
     "StagedCommandDef",
@@ -53,14 +52,6 @@ type MessageMiddlewareEffect = StagedEffect | Proceed
 type MessageMiddlewareEffectful[ResultT] = Effectful[ResultT, MessageMiddlewareEffect]
 """The generator of a message middleware."""
 type MessageMiddleware = Callable[..., MessageMiddlewareEffectful[object]]
-type MiddlewareName = str
-
-
-@dataclass(frozen=True, slots=True)
-class MessageMiddlewareDef:
-    name: MiddlewareName
-    """A stable name the effect ids of the middleware depend on."""
-    middleware: MessageMiddleware
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +62,7 @@ class _CommandDef[ResultT, CommandHandlerT: Callable[..., Effectful[Any, Any]]]:
     handler: CommandHandlerT
     version: MessageVersion = 1
     """The version of the serialized command, it changes when the command changes incompatibly."""
-    middleware_defs: Sequence[MessageMiddlewareDef] | None = None
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None
     """Replace the engine middlewares, `None` keeps them."""
     execution_mode: ExecutionMode = ExecutionMode.EPHEMERAL
     event_types: Collection[type[Event]] = ()
@@ -99,7 +90,7 @@ class QueryDef[ResultT]:
     handler: QueryHandler[ResultT]
     version: MessageVersion = 1
     """The version of the query, it changes when the query changes incompatibly."""
-    middleware_defs: Sequence[MessageMiddlewareDef] | None = None
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None
     """Replace the engine middlewares, `None` keeps them."""
 
 
@@ -112,7 +103,7 @@ class EventHandlerDef[EventHandlerT: Callable[..., Effectful[Any, Any]]]:
     name: EventHandlerName
     """A stable name unique among the handlers of the event, the message id of its operation depends on it."""
     handler: EventHandlerT
-    middleware_defs: Sequence[MessageMiddlewareDef] | None = None
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None
     """Replace the engine middlewares, `None` keeps them."""
     execution_mode: ExecutionMode = ExecutionMode.EPHEMERAL
     event_types: Collection[type[Event]] = ()

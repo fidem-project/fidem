@@ -109,8 +109,8 @@ def make_environment(
         ),
         effect_defs=[EffectDef("work", WorkEffect, work.handle), *outbox.effect_defs],
         dependency_defs=[
-            EffectDependencyDef(shared_pool),
-            EffectDependencyDef(serializer),
+            EffectDependencyDef("shared_pool", shared_pool),
+            EffectDependencyDef("serializer", serializer),
             AsyncpgConnectionDef(),
             *outbox.dependency_defs,
         ],

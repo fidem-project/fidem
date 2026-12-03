@@ -94,15 +94,16 @@ async def settings() -> Settings:
     return Settings(database_url="db://primary", replica_url="db://replica")
 
 
-# Both databases have the type `Database`, handlers choose one by the parameter name.
-@dependency(name="primary")
+# Both databases have the type `Database`. A dependency is named after its function, and handlers choose one by the
+# parameter name.
+@dependency
 async def primary(settings: Settings) -> AsyncGenerator[Database]:
     print(f"[app] connecting to {settings.database_url}")
     yield InMemoryDatabase(settings.database_url, USERS)
     print(f"[app] disconnecting from {settings.database_url}")
 
 
-@dependency(name="replica")
+@dependency
 async def replica(settings: Settings) -> AsyncGenerator[Database]:
     print(f"[app] connecting to {settings.replica_url}")
     yield InMemoryDatabase(settings.replica_url, USERS)

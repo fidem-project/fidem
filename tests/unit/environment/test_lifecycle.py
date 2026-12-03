@@ -92,7 +92,7 @@ class TestLifecycle:
         events: MutableSequence[str] = []
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(),
-            dependency_defs=[EffectDependencyDef(resource)],
+            dependency_defs=[EffectDependencyDef("resource", resource)],
         )
 
         async with environment:

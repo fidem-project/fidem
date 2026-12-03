@@ -42,7 +42,10 @@ class TestServiceLifecycle:
         # The service is declared first and depends on nothing, so only the scopes order it after the resource.
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(),
-            dependency_defs=[EffectDependencyDef(service, lifetime=SERVICE), EffectDependencyDef(resource)],
+            dependency_defs=[
+                EffectDependencyDef("service", service, lifetime=SERVICE),
+                EffectDependencyDef("resource", resource),
+            ],
         )
 
         async with environment:
@@ -65,8 +68,8 @@ class TestServiceLifecycle:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(),
             dependency_defs=[
-                EffectDependencyDef(service, lifetime=SERVICE),
-                EffectDependencyDef(other_service, lifetime=SERVICE),
+                EffectDependencyDef("service", service, lifetime=SERVICE),
+                EffectDependencyDef("other_service", other_service, lifetime=SERVICE),
             ],
         )
 
@@ -90,9 +93,9 @@ class TestServiceLifecycle:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(),
             dependency_defs=[
-                EffectDependencyDef(other_service, lifetime=SERVICE),
-                EffectDependencyDef(service, lifetime=SERVICE),
-                EffectDependencyDef(config),
+                EffectDependencyDef("other_service", other_service, lifetime=SERVICE),
+                EffectDependencyDef("service", service, lifetime=SERVICE),
+                EffectDependencyDef("config", config),
             ],
         )
 
@@ -118,7 +121,7 @@ class TestServiceLifecycle:
                 GeneratorFunctionStub(steps=[YieldStep(make_instruction(), "effect_result")], return_value="result")
             ),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
-            dependency_defs=[EffectDependencyDef(service, lifetime=SERVICE)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=SERVICE)],
         )
 
         async with environment:
@@ -148,9 +151,9 @@ class TestServiceLifecycle:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(GeneratorFunctionStub()),
             dependency_defs=[
-                EffectDependencyDef(resource),
-                EffectDependencyDef(service, lifetime=SERVICE),
-                EffectDependencyDef(failing_service, lifetime=SERVICE),
+                EffectDependencyDef("resource", resource),
+                EffectDependencyDef("service", service, lifetime=SERVICE),
+                EffectDependencyDef("failing_service", failing_service, lifetime=SERVICE),
             ],
         )
 
@@ -175,7 +178,10 @@ class TestServiceLifecycle:
         events: MutableSequence[str] = []
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(GeneratorFunctionStub()),
-            dependency_defs=[EffectDependencyDef(resource), EffectDependencyDef(service, lifetime=SERVICE)],
+            dependency_defs=[
+                EffectDependencyDef("resource", resource),
+                EffectDependencyDef("service", service, lifetime=SERVICE),
+            ],
         )
 
         with pytest.raises(ValueError, match="service_error"):
@@ -197,10 +203,10 @@ class TestServiceAccess:
             EnvironmentImpl(
                 operation_engine=make_operation_engine_mock(),
                 effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
-                dependency_defs=[EffectDependencyDef(service, lifetime=SERVICE)],
+                dependency_defs=[EffectDependencyDef("service", service, lifetime=SERVICE)],
             )
 
-        assert exc_info.value.args == (handler, DependencyKey(name="", type=Service))
+        assert exc_info.value.args == (handler, DependencyKey(name="service", type=Service))
 
     def test_raises_dependency_lifetime_error_when_effect_handler_requires_environment(self) -> None:
         async def handler(environment: Environment) -> None:
@@ -221,7 +227,7 @@ class TestServiceAccess:
         with pytest.raises(DependencyLifetimeError) as exc_info:
             EnvironmentImpl(
                 operation_engine=make_operation_engine_mock(),
-                dependency_defs=[EffectDependencyDef(resource, lifetime=MESSAGE)],
+                dependency_defs=[EffectDependencyDef("resource", resource, lifetime=MESSAGE)],
             )
 
         assert exc_info.value.args[1] == ENVIRONMENT_KEY
@@ -236,7 +242,10 @@ class TestServiceAccess:
         with pytest.raises(DependencyLifetimeError):
             EnvironmentImpl(
                 operation_engine=make_operation_engine_mock(),
-                dependency_defs=[EffectDependencyDef(service, lifetime=SERVICE), EffectDependencyDef(resource)],
+                dependency_defs=[
+                    EffectDependencyDef("service", service, lifetime=SERVICE),
+                    EffectDependencyDef("resource", resource),
+                ],
             )
 
 

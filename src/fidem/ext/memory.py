@@ -8,9 +8,11 @@ from typing import Final
 
 from fidem._bundle import Bundle
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
-from fidem.core.environment import EffectDef, EffectMiddlewareDef, Environment
+from fidem.core.environment import EffectDef, EffectMiddleware, Environment
 from fidem.core.messages import Event, EventHandlerName, MessageName
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.outbox import (
+    OUTBOX_DISPATCHER_NAME,
     WRITE_OUTBOX_EFFECT_NAME,
     OutboxDelivery,
     OutboxDispatcher,
@@ -197,7 +199,7 @@ class MemoryOutbox(Bundle):
         self,
         options: OutboxDispatcherOptions = OutboxDispatcherOptions(),
         *,
-        middleware_defs: Sequence[EffectMiddlewareDef] | None = None,
+        middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] | None = None,
     ) -> None:
         """Middlewares replace the environment middlewares for the writes, `None` keeps them."""
         self._store: _MemoryOutboxStore = _MemoryOutboxStore()
@@ -211,8 +213,12 @@ class MemoryOutbox(Bundle):
             ),
         )
         self.dependency_defs: Final[Sequence[EffectDependencyDef[object]]] = (
-            EffectDependencyDef(self._transaction_events, lifetime=EffectDependencyLifetime.TRANSACTION),
-            EffectDependencyDef(self._dispatcher, lifetime=EffectDependencyLifetime.SERVICE),
+            EffectDependencyDef(
+                "fidem.memory.transaction_events",
+                self._transaction_events,
+                lifetime=EffectDependencyLifetime.TRANSACTION,
+            ),
+            EffectDependencyDef(OUTBOX_DISPATCHER_NAME, self._dispatcher, lifetime=EffectDependencyLifetime.SERVICE),
         )
         super().__init__(*self.effect_defs, *self.dependency_defs)
 

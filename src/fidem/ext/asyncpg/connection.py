@@ -44,10 +44,11 @@ class AsyncpgConnectionDef(EffectDependencyDef[Connection]):
         read_options: AsyncpgTransactionOptions = _READ_OPTIONS,
         write_options: AsyncpgTransactionOptions = _WRITE_OPTIONS,
         transaction_options: Mapping[AnyTransaction, AsyncpgTransactionOptions] | None = None,
-        name: DependencyName = "",
+        name: DependencyName = "connection",
     ) -> None:
         """Options of a transaction replace the options of its kind."""
         super().__init__(
+            name=name,
             factory=self._make_factory(
                 read_options=read_options,
                 write_options=write_options,
@@ -58,7 +59,6 @@ class AsyncpgConnectionDef(EffectDependencyDef[Connection]):
                 },
             ),
             lifetime=EffectDependencyLifetime.TRANSACTION,
-            name=name,
             type=Connection,
         )
 

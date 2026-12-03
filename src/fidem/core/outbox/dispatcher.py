@@ -9,12 +9,14 @@ from random import uniform
 from time import perf_counter
 from traceback import format_exception
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Final, Self
 
+from fidem.core.di.core import DependencyName
 from fidem.core.environment import Environment
 from fidem.core.messages import Event, EventHandlerName, MessageName
 
 __all__ = [
+    "OUTBOX_DISPATCHER_NAME",
     "OutboxDelivery",
     "OutboxDispatcher",
     "OutboxDispatcherOptions",
@@ -24,6 +26,9 @@ __all__ = [
 ]
 
 _logger = getLogger(__name__)
+
+OUTBOX_DISPATCHER_NAME: Final[DependencyName] = "fidem.outbox_dispatcher"
+"""The name of the service of the dispatcher, each driver of the outbox declares it."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

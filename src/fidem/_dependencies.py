@@ -16,10 +16,15 @@ def instance[DependencyT](
 ) -> EffectDependencyDef[DependencyT]:
     """Declares a ready object as a dependency of the application, nothing closes it.
 
-    The class of the object is the type of the dependency when `type` is not set.
+    The path of the class of the object is the name and the class is the type of the dependency unless they are set.
     """
 
     async def factory() -> AsyncGenerator[DependencyT]:
         yield value
 
-    return EffectDependencyDef(factory=factory, name=name, type=value.__class__ if type is None else type)
+    value_class = value.__class__
+    return EffectDependencyDef(
+        name=name or f"{value_class.__module__}.{value_class.__qualname__}",
+        factory=factory,
+        type=value_class if type is None else type,
+    )

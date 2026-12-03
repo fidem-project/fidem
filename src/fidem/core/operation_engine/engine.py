@@ -20,6 +20,7 @@ from fidem.core.effects import (
 )
 from fidem.core.guards import GuardContainer, GuardDef, GuardedFunction, GuardInputDef, GuardResolutionStep, GuardValues
 from fidem.core.messages import QUERY_EFFECT_TYPES, Command, Event, EventHandlerName, Message, MessageId, Query
+from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.definitions import (
     AnyEventHandlerDef,
     AtomicCommandDef,
@@ -29,7 +30,7 @@ from fidem.core.operation_engine.definitions import (
     EventHandlerDef,
     ExecutionMode,
     MessageDef,
-    MessageMiddlewareDef,
+    MessageMiddleware,
     Proceed,
     QueryDef,
     StagedCommandDef,
@@ -39,7 +40,6 @@ from fidem.core.operation_engine.errors import (
     DuplicateEventDefError,
     DuplicateEventHandlerDefError,
     DuplicateMessageDefError,
-    DuplicateMessageMiddlewareDefError,
     EventHandlerNotDefinedError,
     EventNotDefinedError,
     MessageNotDefinedError,
@@ -234,10 +234,10 @@ class OperationEngineImpl(OperationEngine):
         query_defs: Collection[QueryDef[Any]] = (),
         event_defs: Collection[EventDef[Any]] = (),
         guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
-        middleware_defs: Sequence[MessageMiddlewareDef] = (),
+        middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
     ) -> None:
         message_defs = (*command_defs, *query_defs)
-        self._check_middleware_defs(middleware_defs)
+        check_middleware_defs(middleware_defs)
         self._check_message_defs(message_defs)
         self._check_event_defs(event_defs)
         self._check_event_types(command_defs, event_defs)
@@ -262,10 +262,6 @@ class OperationEngineImpl(OperationEngine):
         # Commands and queries are executed by one `handle` and addressed by name from outside the process.
         check_unique(message_defs, lambda message_def: message_def.message_type, DuplicateMessageDefError)
         check_unique(message_defs, lambda message_def: message_def.name, DuplicateMessageDefError)
-
-    @staticmethod
-    def _check_middleware_defs(middleware_defs: Collection[MessageMiddlewareDef]) -> None:
-        check_unique(middleware_defs, lambda middleware_def: middleware_def.name, DuplicateMessageMiddlewareDefError)
 
     @staticmethod
     def _check_event_types(command_defs: Collection[CommandDef[Any]], event_defs: Collection[EventDef[Any]]) -> None:
@@ -296,11 +292,9 @@ class OperationEngineImpl(OperationEngine):
         self,
         message_type: type[Message[Any]],
         message_def: MessageDefT,
-        middleware_defs: Sequence[MessageMiddlewareDef],
+        default_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]],
     ) -> _PreparedMessage[MessageDefT]:
-        if message_def.middleware_defs is not None:
-            self._check_middleware_defs(message_def.middleware_defs)
-            middleware_defs = message_def.middleware_defs
+        middleware_defs = select_middleware_defs(message_def.middleware_defs, default_middleware_defs)
         # The dispatcher runs event handlers, and it has no caller whose inputs it could pass.
         prepare_guards = (
             self._guard_container.prepare_without_inputs
@@ -314,8 +308,7 @@ class OperationEngineImpl(OperationEngine):
         return _PreparedMessage(
             message_def=message_def,
             guards=tuple(
-                _PreparedGuard(step=step, stream=guard_stream(step.provider.key.name, step.provider.key.type))
-                for step in guards.steps
+                _PreparedGuard(step=step, stream=guard_stream(step.provider.key.name)) for step in guards.steps
             ),
             middlewares=tuple(
                 _PreparedMiddleware(middleware=middleware, stream=middleware_stream(middleware_def.name))
@@ -328,7 +321,7 @@ class OperationEngineImpl(OperationEngine):
     def _prepare_event(
         self,
         event_def: EventDef[Any],
-        middleware_defs: Sequence[MessageMiddlewareDef],
+        middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]],
     ) -> _PreparedEvent:
         # Handlers are prepared ahead of their execution so that errors in their definitions show up on start.
         return _PreparedEvent(

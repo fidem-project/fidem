@@ -146,7 +146,7 @@ class TransferMade(Event):
 
 # ── Guards ────────────────────────────────────────────────
 # The web layer passes the token of each request apart from the message, `None` when the request has none.
-@guard_input
+@guard_input("access_token")
 @dataclass(frozen=True, slots=True)
 class AccessToken:
     raw: str | None = field(repr=False)

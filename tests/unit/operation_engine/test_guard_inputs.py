@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from fidem.core.di.core import DependencyNotFoundError
+from fidem.core.di.core import DependencyKey, DependencyNotFoundError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import (
     AmbiguousGuardInputError,
@@ -15,9 +15,10 @@ from fidem.core.guards import (
     MissingGuardInputError,
 )
 from fidem.core.messages import QueryEffect, StagedEffectful
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     EventDef,
-    MessageMiddlewareDef,
+    MessageMiddleware,
     MessageMiddlewareEffectful,
     Proceed,
     StagedEventHandlerDef,
@@ -75,7 +76,8 @@ def take_token(token: AccessToken) -> MessageMiddlewareEffectful[object]:
     return (yield from Proceed())
 
 
-TOKEN_GUARD_DEFS = [GuardDef(authenticate), GuardInputDef(AccessToken)]
+TOKEN_GUARD_DEFS = [GuardDef("authenticate", authenticate), GuardInputDef("access_token", AccessToken)]
+ACCESS_TOKEN_KEY = DependencyKey(name="access_token", type=AccessToken)
 
 
 def make_counting_authenticate(calls: MutableSequence[str]) -> Guard[User]:
@@ -107,7 +109,7 @@ class TestGuardInputs:
         assert run(engine.handle(TestCommand(), MESSAGE_ID, [BearerToken("alice")])) == "hello alice"
 
     def test_ignores_declared_input_operation_does_not_need(self) -> None:
-        engine = make_engine(handle_without_effects, [*TOKEN_GUARD_DEFS, GuardInputDef(Locale)])
+        engine = make_engine(handle_without_effects, [*TOKEN_GUARD_DEFS, GuardInputDef("locale", Locale)])
 
         assert run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice"), Locale("en")])) == "command_result"
 
@@ -134,8 +136,11 @@ class TestGuardInputs:
         calls: MutableSequence[str] = []
         engine = make_engine(
             handler=greet,
-            guard_defs=[GuardDef(make_counting_authenticate(calls)), GuardInputDef(AccessToken)],
-            middleware_defs=[MessageMiddlewareDef("retry", retry)],
+            guard_defs=[
+                GuardDef("authenticate", make_counting_authenticate(calls)),
+                GuardInputDef("access_token", AccessToken),
+            ],
+            middleware_defs=[MiddlewareDef("retry", retry)],
         )
 
         assert run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice")])) == "hello alice"
@@ -157,7 +162,7 @@ class TestGuardInputErrors:
         with pytest.raises(AmbiguousGuardInputError) as exc_info:
             run(engine.handle(TestCommand(), MESSAGE_ID, [AccessToken("alice"), BearerToken("bob")]))
 
-        assert exc_info.value.args == ([AccessToken, BearerToken],)
+        assert exc_info.value.args == ([ACCESS_TOKEN_KEY],)
 
     def test_raises_ambiguous_guard_input_error_when_input_matches_two_declarations(self) -> None:
         def authenticate_bearer(token: BearerToken) -> Effectful[User, QueryEffect]:
@@ -165,22 +170,29 @@ class TestGuardInputErrors:
 
         engine = make_engine(
             handler=greet,
-            guard_defs=[GuardDef(authenticate_bearer), GuardInputDef(AccessToken), GuardInputDef(BearerToken)],
+            guard_defs=[
+                GuardDef("authenticate_bearer", authenticate_bearer),
+                GuardInputDef("access_token", AccessToken),
+                GuardInputDef("bearer_token", BearerToken),
+            ],
         )
 
         with pytest.raises(AmbiguousGuardInputError) as exc_info:
             run(engine.handle(TestCommand(), MESSAGE_ID, [BearerToken("alice")]))
 
-        assert exc_info.value.args == ([AccessToken, BearerToken],)
+        assert exc_info.value.args == ([ACCESS_TOKEN_KEY, DependencyKey(name="bearer_token", type=BearerToken)],)
 
     def test_raises_missing_guard_input_error_and_does_not_run_guards(self) -> None:
         calls: MutableSequence[str] = []
-        engine = make_engine(greet, [GuardDef(make_counting_authenticate(calls)), GuardInputDef(AccessToken)])
+        engine = make_engine(
+            greet,
+            [GuardDef("authenticate", make_counting_authenticate(calls)), GuardInputDef("access_token", AccessToken)],
+        )
 
         with pytest.raises(MissingGuardInputError) as exc_info:
             run(engine.handle(TestCommand(), MESSAGE_ID))
 
-        assert exc_info.value.args == ([AccessToken],)
+        assert exc_info.value.args == ([ACCESS_TOKEN_KEY],)
         assert calls == []
 
     def test_raises_dependency_not_found_error_when_event_handler_guard_needs_input(self) -> None:
@@ -198,12 +210,12 @@ class TestGuardInputErrors:
 
     @pytest.mark.parametrize(
         argnames="middleware_defs",
-        argvalues=[(), [MessageMiddlewareDef("take_token", take_token)]],
+        argvalues=[(), [MiddlewareDef("take_token", take_token)]],
         ids=["handler", "middleware"],
     )
     def test_raises_dependency_not_found_error_when_function_other_than_guard_needs_input(
         self,
-        middleware_defs: Sequence[MessageMiddlewareDef],
+        middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]],
     ) -> None:
         handler = handle_without_effects if middleware_defs else handle_token
 

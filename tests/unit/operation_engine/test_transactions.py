@@ -7,9 +7,9 @@ from fidem.core.di.core import UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
 from fidem.core.messages import QueryEffect, QueryEffectful
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
-    MessageMiddlewareDef,
     MessageMiddlewareEffectful,
     Proceed,
     StagedCommandDef,
@@ -123,8 +123,8 @@ class TestTransactions:
         transactions: MutableSequence[object] = []
         engine = make_engine(
             handler,
-            guard_defs=[GuardDef(guard)],
-            middleware_defs=[MessageMiddlewareDef("test", middleware)],
+            guard_defs=[GuardDef("guard", guard)],
+            middleware_defs=[MiddlewareDef("test", middleware)],
             command_def_type=AtomicCommandDef if handler_kind == "atomic" else StagedCommandDef,
         )
 

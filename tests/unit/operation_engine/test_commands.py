@@ -8,11 +8,11 @@ from fidem.core.di.core import DependencyNotFoundError, UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful, EffectId
 from fidem.core.guards import GuardDef
 from fidem.core.messages import AtomicEffectful, Command, MessageId, QueryEffect
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     EventDef,
     ExecutionMode,
-    MessageMiddlewareDef,
     MessageMiddlewareEffectful,
     Proceed,
     StagedCommandDef,
@@ -401,7 +401,7 @@ class TestExecuteAtomic:
             return "not_a_write"
 
         engine = make_engine(
-            handler, command_def_type=AtomicCommandDef, middleware_defs=[MessageMiddlewareDef("test", middleware)]
+            handler, command_def_type=AtomicCommandDef, middleware_defs=[MiddlewareDef("test", middleware)]
         )
 
         with pytest.raises(UnsupportedAtomicResultError):
@@ -438,7 +438,7 @@ class TestExecuteAtomic:
             return write_transaction()
 
         engine = make_engine(
-            handler, command_def_type=AtomicCommandDef, middleware_defs=[MessageMiddlewareDef("test", middleware)]
+            handler, command_def_type=AtomicCommandDef, middleware_defs=[MiddlewareDef("test", middleware)]
         )
 
         result = run_plan(engine.handle(TestCommand(), MESSAGE_ID), raise_effect_error)
@@ -483,7 +483,7 @@ class TestExecuteAtomic:
 
         effect_ids: MutableSequence[str] = []
         engine = make_engine(
-            handler, command_def_type=AtomicCommandDef, middleware_defs=[MessageMiddlewareDef("test", middleware)]
+            handler, command_def_type=AtomicCommandDef, middleware_defs=[MiddlewareDef("test", middleware)]
         )
 
         result = run_plan(
@@ -507,7 +507,7 @@ class TestExecuteAtomic:
 
         services: MutableSequence[Service] = []
         effect_types: MutableSequence[type[Effect[Any]]] = []
-        engine = make_engine(handler, command_def_type=AtomicCommandDef, guard_defs=[GuardDef(service)])
+        engine = make_engine(handler, command_def_type=AtomicCommandDef, guard_defs=[GuardDef("service", service)])
 
         run_plan(
             execution_plan=engine.handle(TestCommand(), MESSAGE_ID),

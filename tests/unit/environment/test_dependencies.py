@@ -72,7 +72,7 @@ class TestEffectHandlerDependencies:
         environment = self._make_environment(
             effect_count=2,
             handler=handler,
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.MESSAGE)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.MESSAGE)],
         )
 
         async with environment:
@@ -101,7 +101,7 @@ class TestEffectHandlerDependencies:
 
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(GeneratorFunctionStub()),
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.MESSAGE)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.MESSAGE)],
         )
 
         async with environment:
@@ -127,7 +127,7 @@ class TestEffectHandlerDependencies:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(execution_plan),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.MESSAGE)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.MESSAGE)],
         )
 
         async with environment:
@@ -149,7 +149,7 @@ class TestEffectHandlerDependencies:
         environment = self._make_environment(
             effect_count=2,
             handler=handler,
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -174,7 +174,7 @@ class TestEffectHandlerDependencies:
         environment = self._make_environment(
             effect_count=1,
             handler=handler,
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -202,7 +202,7 @@ class TestEffectHandlerDependencies:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(execution_plan),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -233,14 +233,14 @@ class TestEffectHandlerDependencies:
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="resource",
                     factory=resource,
                     lifetime=EffectDependencyLifetime.EFFECT,
-                    name="resource",
                 ),
                 EffectDependencyDef(
+                    name="failing_resource",
                     factory=failing_resource,
                     lifetime=EffectDependencyLifetime.EFFECT,
-                    name="failing_resource",
                 ),
             ],
         )
@@ -264,7 +264,7 @@ class TestEffectHandlerDependencies:
         environment = self._make_environment(
             effect_count=1,
             handler=handler,
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:

@@ -41,13 +41,13 @@ from fidem.core import (
     DuplicateEventDefError,
     EffectDef,
     EventDef,
-    MessageMiddlewareDef,
     OutboxDispatcherOptions,
     StagedEventHandlerDef,
     UnsupportedFunctionError,
 )
 from fidem.core._ids import message_id_from_key
 from fidem.core.environment import CallNext
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import UnsupportedDefinitionError
 from fidem.ext.memory import MemoryOutbox
@@ -95,7 +95,7 @@ class Punctuation:
     mark: str
 
 
-@guard_input
+@guard_input("token")
 @dataclass(frozen=True, slots=True)
 class Token:
     user: str
@@ -235,6 +235,24 @@ class TestDependencies:
             result = await fidem.handle(GreetQuery("Alice"))
 
         assert result == "hi, Alice!"
+
+    async def test_chooses_dependency_named_after_parameter_among_dependencies_of_one_type(self) -> None:
+        @dependency
+        async def formal() -> Greeting:
+            return Greeting("good day")
+
+        @dependency
+        async def casual() -> Greeting:
+            return Greeting("hi")
+
+        @effect_handler
+        async def handle(effect: GreetingEffect, casual: Greeting) -> str:
+            return f"{casual.text}, {effect.name}"
+
+        async with Fidem(definitions=[get_greeting, handle, formal, casual]) as fidem:
+            result = await fidem.handle(GreetQuery("Alice"))
+
+        assert result == "hi, Alice"
 
 
 class TestStdlib:
@@ -382,7 +400,7 @@ class TestMiddlewares:
             yield from ()
             return "cached"
 
-        middleware_def = MessageMiddlewareDef(name="cache", middleware=cached)
+        middleware_def = MiddlewareDef(name="cache", middleware=cached)
         async with Fidem(definitions=[greet], middlewares=[middleware_def]) as fidem:
             result = await fidem.handle(GreetCommand("Alice"))
 
