@@ -249,7 +249,7 @@ class OperationEngineImpl(OperationEngine):
             message_def.message_type: self._prepare_message(message_def.message_type, message_def, middleware_defs)
             for message_def in message_defs
         }
-        self._model: OperationEngineModel = self._make_model()
+        self._model: OperationEngineModel = self._make_model(middleware_defs)
 
     @staticmethod
     def _check_message_defs(message_defs: Collection[MessageDef[Any]]) -> None:
@@ -326,7 +326,7 @@ class OperationEngineImpl(OperationEngine):
             },
         )
 
-    def _make_model(self) -> OperationEngineModel:
+    def _make_model(self, middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]]) -> OperationEngineModel:
         event_types = tuple(prepared_event.event_def.event_type for prepared_event in self._type_to_event.values())
         return OperationEngineModel(
             messages=tuple(_make_handler_model(prepared, event_types) for prepared in self._type_to_message.values()),
@@ -341,6 +341,7 @@ class OperationEngineImpl(OperationEngine):
             ),
             guards=self._guard_container.guards,
             inputs=self._guard_container.input_keys,
+            middlewares=middleware_defs,
         )
 
     @property

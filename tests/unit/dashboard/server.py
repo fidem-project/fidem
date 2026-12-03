@@ -1,0 +1,125 @@
+from asyncio import Queue, timeout
+from collections.abc import MutableSet, Sequence
+from http import HTTPStatus
+from json import dumps, loads
+from types import TracebackType
+from typing import Any, Self
+
+from websockets.asyncio.server import Server, ServerConnection, serve
+from websockets.http11 import Request as HttpRequest, Response as HttpResponse
+from websockets.typing import Subprotocol
+
+from fidem.ext.dashboard.protocol import GET_MANIFEST, INVALID_PARAMS, SUBPROTOCOL, HelloParams, Manifest
+
+TOKEN = "secret"
+WAIT = 5
+"""The longest wait for the agent in seconds."""
+
+
+async def next_item[ItemT](queue: Queue[ItemT]) -> ItemT:
+    """The next item the agent caused, a stuck agent fails the test."""
+    async with timeout(WAIT):
+        return await queue.get()
+
+
+class FakeDashboard:
+    """The server of the dashboard for the tests of the agent: it records hellos and asks for unknown manifests.
+
+    It accepts only `TOKEN` and selects `subprotocol` when the agent offers it, otherwise it completes the handshake
+    without a subprotocol, as a server of another version of the protocol. `reject_hello` answers hello with an error.
+    """
+
+    def __init__(
+        self,
+        *,
+        subprotocol: str = SUBPROTOCOL,
+        reject_hello: bool = False,
+    ) -> None:
+        self._subprotocol: Subprotocol = Subprotocol(subprotocol)
+        self.known_hashes: MutableSet[str] = set()
+        self._reject_hello: bool = reject_hello
+        self.handshakes: Queue[int] = Queue()
+        """The statuses of the handshakes."""
+        self.hellos: Queue[HelloParams] = Queue()
+        self.manifests: Queue[Manifest] = Queue()
+        self.closes: Queue[int | None] = Queue()
+        """The close codes the agents sent."""
+        self._replies: Queue[Any] = Queue()
+        self._connections: MutableSet[ServerConnection] = set()
+        self._server: Server | None = None
+
+    async def __aenter__(self) -> Self:
+        self._server = await serve(
+            self._handle,
+            "127.0.0.1",
+            0,
+            process_request=self._check_token,
+            select_subprotocol=self._select_subprotocol,
+        )
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        assert self._server is not None
+        self._server.close()
+        await self._server.wait_closed()
+
+    @property
+    def url(self) -> str:
+        assert self._server is not None
+        [socket] = self._server.sockets
+        host, port = socket.getsockname()
+        return f"ws://{host}:{port}"
+
+    async def drop_connections(self) -> None:
+        """Closes the connections of the agents like a restart of the server."""
+        for connection in tuple(self._connections):
+            await connection.close()
+
+    async def send(self, *messages: str) -> Any:
+        """Sends the messages to the only agent and returns its first reply."""
+        [connection] = self._connections
+        for message in messages:
+            await connection.send(message)
+        return await next_item(self._replies)
+
+    def _check_token(self, connection: ServerConnection, request: HttpRequest) -> HttpResponse | None:
+        if request.headers.get("Authorization") != f"Bearer {TOKEN}":
+            self.handshakes.put_nowait(HTTPStatus.UNAUTHORIZED)
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Invalid token\n")
+        self.handshakes.put_nowait(HTTPStatus.SWITCHING_PROTOCOLS)
+        return None
+
+    def _select_subprotocol(self, connection: ServerConnection, offered: Sequence[Subprotocol]) -> Subprotocol | None:
+        return self._subprotocol if self._subprotocol in offered else None
+
+    async def _handle(self, connection: ServerConnection) -> None:
+        self._connections.add(connection)
+        try:
+            if connection.subprotocol is not None:
+                await self._greet(connection)
+            async for data in connection:
+                self._replies.put_nowait(loads(data))
+        finally:
+            self._connections.discard(connection)
+            self.closes.put_nowait(connection.close_code)
+
+    async def _greet(self, connection: ServerConnection) -> None:
+        hello = loads(await connection.recv())
+        params: HelloParams = hello["params"]
+        if self._reject_hello:
+            await connection.send(
+                dumps({"jsonrpc": "2.0", "id": hello["id"], "error": {"code": INVALID_PARAMS, "message": "No"}})
+            )
+            return
+        if params["manifest_hash"] not in self.known_hashes:
+            await connection.send(dumps({"jsonrpc": "2.0", "id": "manifest", "method": GET_MANIFEST}))
+            response: dict[str, Any] = loads(await connection.recv())
+            self.manifests.put_nowait(response["result"])
+            self.known_hashes.add(params["manifest_hash"])
+        await connection.send(dumps({"jsonrpc": "2.0", "id": hello["id"], "result": None}))
+        self.hellos.put_nowait(params)

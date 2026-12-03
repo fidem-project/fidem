@@ -82,7 +82,7 @@ class TestEffectModel:
 
         [model] = environment.model.effects
 
-        assert model.middlewares == expected_names
+        assert tuple(middleware_def.name for middleware_def in model.middlewares) == expected_names
 
 
 class TestDependencyModel:

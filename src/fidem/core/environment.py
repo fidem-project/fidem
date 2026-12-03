@@ -22,7 +22,7 @@ from fidem.core.di.effects import (
 from fidem.core.effects import DatabaseEffect, Effect, EffectName, EffectVersion
 from fidem.core.errors import Error
 from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
-from fidem.core.middlewares import MiddlewareDef, MiddlewareName, check_middleware_defs, select_middleware_defs
+from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
     EffectCall,
@@ -68,7 +68,7 @@ class EffectDef[EffectT: Effect[Any]]:
 @dataclass(frozen=True, slots=True)
 class EffectModel:
     definition: EffectDef[Any]
-    middlewares: Sequence[MiddlewareName]
+    middlewares: Sequence[MiddlewareDef[EffectMiddleware]]
     """The middlewares that run, from the outer one: the own ones of the effect replace the environment ones."""
     handler: BoundFunction
     """The handler with its parameters bound to the dependencies."""
@@ -80,6 +80,8 @@ class ApplicationModel:
 
     operation_engine: OperationEngineModel
     effects: Sequence[EffectModel]
+    effect_middlewares: Sequence[MiddlewareDef[EffectMiddleware]]
+    """The environment middlewares, the effects without own ones run them."""
     dependencies: Sequence[DependencyModel]
     """Builtin dependencies, then the declared ones."""
 
@@ -146,7 +148,6 @@ class EnvironmentAlreadyStartedError(Error):
 class _PreparedEffect:
     model: EffectModel
     handler: PreparedEffectHandler
-    middlewares: Sequence[EffectMiddleware]
 
 
 class EnvironmentImpl(Environment):
@@ -174,6 +175,7 @@ class EnvironmentImpl(Environment):
         self._model: ApplicationModel = ApplicationModel(
             operation_engine=operation_engine.model,
             effects=tuple(prepared_effect.model for prepared_effect in self._type_to_effect.values()),
+            effect_middlewares=effect_middleware_defs,
             dependencies=self._dependency_container.dependencies,
         )
         self._application_scope: Scope | None = None
@@ -205,14 +207,13 @@ class EnvironmentImpl(Environment):
         return _PreparedEffect(
             model=EffectModel(
                 definition=effect_def,
-                middlewares=tuple(middleware_def.name for middleware_def in middleware_defs),
+                middlewares=middleware_defs,
                 handler=BoundFunction(
                     function=effect_def.handler,
                     arguments=tuple(scoped.argument for scoped in handler.arguments),
                 ),
             ),
             handler=handler,
-            middlewares=tuple(middleware_def.middleware for middleware_def in middleware_defs),
         )
 
     @property
@@ -340,8 +341,8 @@ class EnvironmentImpl(Environment):
             scopes=scopes,
             transaction_scope=transaction_scope,
         )
-        for middleware in reversed(prepared_effect.middlewares):
-            call_next = partial(middleware, effect_call, call_next)
+        for middleware_def in reversed(prepared_effect.model.middlewares):
+            call_next = partial(middleware_def.middleware, effect_call, call_next)
         return call_next
 
     def _get_effect(self, effect_type: type[Effect[Any]]) -> _PreparedEffect:
