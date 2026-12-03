@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fidem.core._ids import HANDLER_STREAM, EffectIdStream, guard_stream, middleware_stream, parse_message_id
 from fidem.core._validation import check_unique
-from fidem.core.di.core import DependencyKey, make_message_dependencies
+from fidem.core.di.core import BoundFunction, DependencyKey, make_message_dependencies
 from fidem.core.effects import (
     DatabaseEffect,
     DatabaseReadEffect,
@@ -18,7 +18,7 @@ from fidem.core.effects import (
     ExternalWriteEffect,
     InternalEffect,
 )
-from fidem.core.guards import GuardContainer, GuardDef, GuardedFunction, GuardInputDef, GuardResolutionStep, GuardValues
+from fidem.core.guards import GuardContainer, GuardDef, GuardInputDef, GuardResolutionStep, GuardValues
 from fidem.core.messages import QUERY_EFFECT_TYPES, Command, Event, EventHandlerName, Message, MessageId, Query
 from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.definitions import (
@@ -55,6 +55,7 @@ from fidem.core.operation_engine.instructions import (
     OperationEngine,
     RunTransactionInstruction,
 )
+from fidem.core.operation_engine.model import EventModel, HandlerModel, MiddlewareModel, OperationEngineModel
 from fidem.core.outbox import OutboxEvent, WriteOutboxEffect
 from fidem.core.transactions import (
     IMPLICIT_READ_TRANSACTION,
@@ -84,13 +85,6 @@ class _PreparedGuard:
     """Names the stream of the ids of the guard effects."""
 
 
-@dataclass(frozen=True, slots=True)
-class _PreparedMiddleware:
-    middleware: GuardedFunction
-    stream: str
-    """Names the stream of the ids of the middleware effects."""
-
-
 type _AnyMessageDef = MessageDef[Any] | AnyEventHandlerDef
 
 
@@ -99,9 +93,9 @@ class _PreparedMessage[MessageDefT: _AnyMessageDef]:
     message_def: MessageDefT
     guards: Sequence[_PreparedGuard]
     """Guards of the middlewares and the handler, each one after its guards."""
-    middlewares: Sequence[_PreparedMiddleware]
+    middlewares: Sequence[MiddlewareModel]
     """Middlewares from the outer one."""
-    handler: GuardedFunction
+    handler: BoundFunction
     input_keys: Collection[DependencyKey]
     """Inputs the guards need."""
 
@@ -241,7 +235,6 @@ class OperationEngineImpl(OperationEngine):
         self._check_message_defs(message_defs)
         self._check_event_defs(event_defs)
         self._check_event_types(command_defs, event_defs)
-        self._event_defs: Collection[EventDef[Any]] = tuple(event_defs)
         self._guard_container: GuardContainer = GuardContainer(
             guard_defs=guard_defs,
             message_types=(
@@ -256,6 +249,7 @@ class OperationEngineImpl(OperationEngine):
             message_def.message_type: self._prepare_message(message_def.message_type, message_def, middleware_defs)
             for message_def in message_defs
         }
+        self._model: OperationEngineModel = self._make_model()
 
     @staticmethod
     def _check_message_defs(message_defs: Collection[MessageDef[Any]]) -> None:
@@ -311,7 +305,7 @@ class OperationEngineImpl(OperationEngine):
                 _PreparedGuard(step=step, stream=guard_stream(step.provider.key.name)) for step in guards.steps
             ),
             middlewares=tuple(
-                _PreparedMiddleware(middleware=middleware, stream=middleware_stream(middleware_def.name))
+                MiddlewareModel(name=middleware_def.name, middleware=middleware)
                 for middleware_def, middleware in zip(middleware_defs, guards.functions[:-1], strict=True)
             ),
             handler=guards.functions[-1],
@@ -332,9 +326,26 @@ class OperationEngineImpl(OperationEngine):
             },
         )
 
+    def _make_model(self) -> OperationEngineModel:
+        event_types = tuple(prepared_event.event_def.event_type for prepared_event in self._type_to_event.values())
+        return OperationEngineModel(
+            messages=tuple(_make_handler_model(prepared, event_types) for prepared in self._type_to_message.values()),
+            events=tuple(
+                EventModel(
+                    definition=prepared_event.event_def,
+                    handlers=tuple(
+                        _make_handler_model(prepared, event_types) for prepared in prepared_event.handlers.values()
+                    ),
+                )
+                for prepared_event in self._type_to_event.values()
+            ),
+            guards=self._guard_container.guards,
+            inputs=self._guard_container.input_keys,
+        )
+
     @property
-    def event_defs(self) -> Collection[EventDef[Any]]:
-        return self._event_defs
+    def model(self) -> OperationEngineModel:
+        return self._model
 
     def handle[ResultT](
         self,
@@ -395,6 +406,23 @@ class OperationEngineImpl(OperationEngine):
         )
 
 
+def _make_handler_model[MessageDefT: _AnyMessageDef](
+    prepared_message: _PreparedMessage[MessageDefT],
+    declared_event_types: Sequence[type[Event]],
+) -> HandlerModel[MessageDefT]:
+    message_def = prepared_message.message_def
+    handler_event_types = () if isinstance(message_def, QueryDef) else tuple(message_def.event_types)
+    return HandlerModel(
+        definition=message_def,
+        middlewares=prepared_message.middlewares,
+        guards=tuple(guard.step.provider.key for guard in prepared_message.guards),
+        inputs=prepared_message.input_keys,
+        # A declared base of events stands for its declared subclasses, the same check the engine makes on publishing.
+        events=tuple(event_type for event_type in declared_event_types if issubclass(event_type, handler_event_types)),
+        handler=prepared_message.handler,
+    )
+
+
 def _run_chain[MessageDefT: _AnyMessageDef](
     prepared_message: _PreparedMessage[MessageDefT],
     execution: _Execution,
@@ -419,14 +447,14 @@ def _run_guards(guards: Sequence[_PreparedGuard], execution: _Execution) -> Exec
 
 
 def _run_middleware(
-    middleware: _PreparedMiddleware,
+    middleware: MiddlewareModel,
     execution: _Execution,
     run_inner: Callable[[], ExecutionPlan[Any]],
 ) -> ExecutionPlan[Any]:
     planner = _EffectPlanner(
         execution=execution,
         allowed_effect_types=_ANY_EFFECT_TYPES,
-        generate_effect_id=execution.effect_ids(middleware.stream),
+        generate_effect_id=execution.effect_ids(middleware_stream(middleware.name)),
         proceed=run_inner,
     )
     return (yield from _run(middleware.middleware.call(execution.values), planner))
@@ -446,7 +474,7 @@ def _run_handler[MessageDefT: _AnyMessageDef](
             return _run_query_handler(handler, execution)
 
 
-def _run_query_handler(handler: GuardedFunction, execution: _Execution) -> ExecutionPlan[Any]:
+def _run_query_handler(handler: BoundFunction, execution: _Execution) -> ExecutionPlan[Any]:
     # Effect ids are derived from the message id so that replaying a message reproduces them.
     planner = _EffectPlanner(
         execution=execution,
@@ -457,7 +485,7 @@ def _run_query_handler(handler: GuardedFunction, execution: _Execution) -> Execu
 
 
 def _run_staged_handler(
-    handler: GuardedFunction,
+    handler: BoundFunction,
     event_types: tuple[type[Event], ...],
     execution: _Execution,
 ) -> ExecutionPlan[Any]:
@@ -475,7 +503,7 @@ def _run_staged_handler(
 
 
 def _run_atomic_handler(
-    handler: GuardedFunction,
+    handler: BoundFunction,
     event_types: tuple[type[Event], ...],
     execution: _Execution,
 ) -> ExecutionPlan[Any]:

@@ -506,11 +506,6 @@ class TestEvents:
 
 
 class TestDeliver:
-    def test_exposes_event_defs(self) -> None:
-        engine = make_engine(handle_without_effects, event_defs=EVENT_DEFS)
-
-        assert engine.event_defs == tuple(EVENT_DEFS)
-
     def test_runs_named_staged_handler_with_event_and_message_id(self) -> None:
         def handler(event: TestEvent, message_id: MessageId) -> StagedEffectful[None]:
             calls.append((event, message_id))

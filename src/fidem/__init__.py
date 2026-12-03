@@ -26,6 +26,7 @@ from fidem._dependencies import (
     instance,
 )
 from fidem._fidem import (
+    ApplicationInfo,
     Fidem,
 )
 from fidem.core.di.effects import (
@@ -113,6 +114,7 @@ from fidem.core.transactions import (
 
 __all__ = [
     "AmbiguousGuardInputError",
+    "ApplicationInfo",
     "AtomicEffectful",
     "Bundle",
     "CallNext",

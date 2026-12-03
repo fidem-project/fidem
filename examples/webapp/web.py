@@ -40,7 +40,7 @@ _bearer: Final = HTTPBearer(auto_error=False)
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Runs with `uvicorn --factory`, so the settings are read on start and not on import."""
     # A web process only writes events, so the dispatcher does not run in it.
-    fidem = create_fidem(settings or Settings.from_environ(), AsyncpgOutbox().writer)
+    fidem = create_fidem(settings or Settings.from_environ(), AsyncpgOutbox().writer, role="web")
     app = FastAPI(title="Wallets", lifespan=lifespan(fidem))
     app.include_router(_router)
     app.add_exception_handler(

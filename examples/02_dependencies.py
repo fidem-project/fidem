@@ -187,6 +187,9 @@ def rename_user(command: RenameUserCommand) -> StagedEffectful[User]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="dependencies",
+        version="1",
+        role="main",
         definitions=[
             rename_user,
             handle_get_user,

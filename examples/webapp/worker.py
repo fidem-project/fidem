@@ -11,4 +11,4 @@ if __name__ == "__main__":
     # fidem only writes to its loggers, the application sets their format and level.
     basicConfig(level=INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # The dispatcher is a service of the outbox, so it runs while fidem runs, and the stop finishes the current deliveries.
-    run(create_fidem(Settings.from_environ(), AsyncpgOutbox()).serve())
+    run(create_fidem(Settings.from_environ(), AsyncpgOutbox(), role="worker").serve())

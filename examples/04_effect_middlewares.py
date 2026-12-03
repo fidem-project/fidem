@@ -115,6 +115,9 @@ def convert(command: ConvertCommand) -> StagedEffectful[str]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="effect-middlewares",
+        version="1",
+        role="main",
         definitions=[convert, handle_get_greeting, handle_get_rate, connection],
         effect_middlewares=[log],
     )

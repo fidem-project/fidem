@@ -51,6 +51,9 @@ def make_get_deliveries_handler(outbox: MemoryOutbox) -> Callable[..., Coroutine
 async def main() -> None:
     outbox = MemoryOutbox(DISPATCHER_OPTIONS)
     fidem = Fidem(
+        name="events-in-memory",
+        version="1",
+        role="main",
         modules=[common],
         definitions=[
             handle_save_user,

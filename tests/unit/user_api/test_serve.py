@@ -26,6 +26,7 @@ from fidem import (
 )
 from fidem.core import OutboxDispatcherOptions
 from fidem.ext.memory import MemoryOutbox, OutboxStatus
+from tests.applications import make_fidem
 
 
 @command("publish")
@@ -88,6 +89,9 @@ class App:
             yield Started()
 
         self.fidem: Final = Fidem(
+            name="serve",
+            version="2.0",
+            role="worker",
             definitions=[publish, handle_published, handle_work, instance(self.work), self.outbox, signal_start],
         )
 
@@ -123,7 +127,7 @@ class TestServe:
 
         assert messages(caplog) == [
             ("INFO", "Outbox dispatcher started, up to 10 deliveries at once, polling every 0:00:05"),
-            ("INFO", "fidem started: 1 commands, 0 queries, 1 event handlers, 2 services"),
+            ("INFO", "fidem started: serve 2.0 worker, 1 commands, 0 queries, 1 event handlers, 2 services"),
             ("INFO", "Waiting for SIGINT or SIGTERM"),
             ("INFO", f"Received {stop_signal.name}, stopping"),
             ("INFO", "fidem stopped"),
@@ -194,7 +198,7 @@ class TestServe:
         previous = stop_handlers()
 
         with pytest.raises(ValueError, match="broken"):
-            await Fidem(definitions=[broken]).serve()
+            await make_fidem(definitions=[broken]).serve()
 
         assert stop_handlers() == previous
 

@@ -25,6 +25,7 @@ from fidem.core._validation import check_unique
 from fidem.core.di.core import (
     MESSAGE_ID_KEY,
     MESSAGE_KEY,
+    BoundFunction,
     DependencyArgument,
     DependencyGraph,
     DependencyKey,
@@ -49,6 +50,7 @@ __all__ = [
     "TRANSACTION_CONTEXT_KEY",
     "DependencyFactory",
     "DependencyLifetimeError",
+    "DependencyModel",
     "EffectDependencyContainer",
     "EffectDependencyDef",
     "EffectDependencyLifetime",
@@ -106,6 +108,14 @@ class EffectDependencyDef[DependencyT]:
     """The type the factory yields is used when the type is not set."""
 
 
+@dataclass(slots=True, frozen=True)
+class DependencyModel:
+    key: DependencyKey
+    lifetime: EffectDependencyLifetime
+    factory: BoundFunction | None
+    """The factory of a declared dependency, a builtin one has none."""
+
+
 class DependencyLifetimeError(Error):
     """A dependency or the handler of an effect requires a dependency whose scope is not around its own."""
 
@@ -123,7 +133,9 @@ class TransactionDependencyAccessError(Error):
 @dataclass(slots=True, frozen=True)
 class EffectProvider(Provider):
     lifetime: EffectDependencyLifetime
-    factory: Callable[..., AbstractAsyncContextManager[object]]
+    factory: DependencyFactory[object]
+    open: Callable[..., AbstractAsyncContextManager[object]]
+    """The factory as a context manager, made once because it opens the dependency in each scope."""
 
     _RETURN_ORIGINS: ClassVar[Collection[object]] = (AsyncGenerator, AsyncIterator)
 
@@ -141,7 +153,8 @@ class EffectProvider(Provider):
             ),
             parameters=get_parameters(factory),
             lifetime=dependency_def.lifetime,
-            factory=asynccontextmanager(factory),
+            factory=factory,
+            open=asynccontextmanager(factory),
         )
 
 
@@ -294,7 +307,7 @@ class _EffectResolutionStep:
             await scope.enter(self.provider.key, open_dependency)
 
     def _open(self, scopes: Scopes) -> AbstractAsyncContextManager[object]:
-        return self.provider.factory(**_get_scoped_arguments(self.arguments, scopes))
+        return self.provider.open(**_get_scoped_arguments(self.arguments, scopes))
 
 
 @dataclass(slots=True, frozen=True)
@@ -361,6 +374,24 @@ class EffectDependencyContainer:
         self._service_steps: Mapping[DependencyKey, _EffectResolutionStep] = self._make_steps(
             EffectDependencyLifetime.SERVICE
         )
+
+    @property
+    def dependencies(self) -> Sequence[DependencyModel]:
+        """Builtin dependencies, then the declared ones in the order of their definitions."""
+        builtins = (
+            DependencyModel(key=key, lifetime=lifetime, factory=None)
+            for key, lifetime in self._lifetimes.items()
+            if key not in self._graph.providers
+        )
+        declared = (
+            DependencyModel(
+                key=key,
+                lifetime=provider.lifetime,
+                factory=BoundFunction(function=provider.factory, arguments=self._graph.arguments[key]),
+            )
+            for key, provider in self._graph.providers.items()
+        )
+        return (*builtins, *declared)
 
     def _check_lifetimes(self) -> None:
         for key, arguments in self._graph.arguments.items():

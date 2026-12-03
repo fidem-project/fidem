@@ -12,10 +12,11 @@ from fidem._decorators import (
     declared_definition,
     middleware_defs,
 )
+from fidem._dependencies import instance
 from fidem._discovery import discover
 from fidem._signals import StopSignals
-from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
-from fidem.core.environment import EffectDef, EnvironmentImpl
+from fidem.core.di.effects import EffectDependencyDef
+from fidem.core.environment import ApplicationModel, EffectDef, EnvironmentImpl
 from fidem.core.guards import GuardDef, GuardInputDef
 from fidem.core.messages import Command, Query
 from fidem.core.operation_engine.definitions import (
@@ -31,10 +32,24 @@ from fidem.core.stdlib import STDLIB_EFFECT_DEFS
 from fidem.errors import UnsupportedDefinitionError
 
 __all__ = [
+    "ApplicationInfo",
     "Fidem",
 ]
 
 _logger = getLogger("fidem")
+
+_APPLICATION_INFO_NAME: Final = "fidem.application"
+
+
+@dataclass(frozen=True, slots=True)
+class ApplicationInfo:
+    """The application and the role of the process, `Fidem` puts it into the dependencies."""
+
+    name: str
+    version: str
+    role: str
+    """Tells apart the processes of one application that are made of different definitions, such as a web
+    process and a worker."""
 
 
 class Fidem:
@@ -47,6 +62,9 @@ class Fidem:
     def __init__(
         self,
         *,
+        name: str,
+        version: str,
+        role: str,
         modules: Collection[ModuleType] = (),
         definitions: Collection[Definition] = (),
         middlewares: MessageMiddlewares = (),
@@ -54,11 +72,12 @@ class Fidem:
         stdlib: bool = True,
     ) -> None:
         """`stdlib` adds the handlers of the effects of `fidem.core.stdlib`."""
+        self._info: Final = ApplicationInfo(name=name, version=version, role=role)
         collected = _Definitions()
         collected.add_all(_unique(flatten([*definitions, *discover(modules)])))
+        collected.add_all([instance(self._info, name=_APPLICATION_INFO_NAME)])
         if stdlib:
             collected.add_all(STDLIB_EFFECT_DEFS)
-        self._summary: Final = collected.summary()
         self._environment: Final = EnvironmentImpl(
             operation_engine=OperationEngineImpl(
                 command_defs=collected.command_defs,
@@ -72,9 +91,20 @@ class Fidem:
             effect_middleware_defs=middleware_defs(effect_middlewares),
         )
 
+    @property
+    def model(self) -> ApplicationModel:
+        """The resolved links of the definitions: what the application consists of."""
+        return self._environment.model
+
     async def __aenter__(self) -> Self:
         await self._environment.__aenter__()
-        _logger.info("fidem started: %s", self._summary)
+        _logger.info(
+            "fidem started: %s %s %s, %s",
+            self._info.name,
+            self._info.version,
+            self._info.role,
+            _summary(self.model),
+        )
         return self
 
     async def __aexit__(
@@ -120,6 +150,16 @@ class Fidem:
         return await self._environment.handle(message, *inputs, message_id=message_id)
 
 
+def _summary(model: ApplicationModel) -> str:
+    messages = model.operation_engine.messages
+    commands = sum(not isinstance(message.definition, QueryDef) for message in messages)
+    event_handlers = sum(len(event.handlers) for event in model.operation_engine.events)
+    return (
+        f"{commands} commands, {len(messages) - commands} queries, "
+        f"{event_handlers} event handlers, {len(model.services)} services"
+    )
+
+
 def _unique(definitions: Iterable[object]) -> Sequence[object]:
     return tuple({id(definition): definition for definition in definitions}.values())
 
@@ -134,18 +174,6 @@ class _Definitions:
     guard_defs: MutableSequence[GuardDef[Any] | GuardInputDef[Any]] = field(default_factory=list)
     effect_defs: MutableSequence[EffectDef[Any]] = field(default_factory=list)
     dependency_defs: MutableSequence[EffectDependencyDef[Any]] = field(default_factory=list)
-
-    def summary(self) -> str:
-        event_handlers = sum(len(event_def.handler_defs) for event_def in self.type_to_event_def.values())
-        services = [
-            dependency_def
-            for dependency_def in self.dependency_defs
-            if dependency_def.lifetime is EffectDependencyLifetime.SERVICE
-        ]
-        return (
-            f"{len(self.command_defs)} commands, {len(self.query_defs)} queries, "
-            f"{event_handlers} event handlers, {len(services)} services"
-        )
 
     def add_all(self, definitions: Iterable[object]) -> None:
         for definition in definitions:

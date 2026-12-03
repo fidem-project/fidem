@@ -9,8 +9,9 @@ from typing import Any, ClassVar, Final, Self
 
 from fidem.core._ids import message_id_from_key, new_message_id
 from fidem.core._validation import check_unique
-from fidem.core.di.core import DependencyKey, UnsupportedFunctionError
+from fidem.core.di.core import BoundFunction, DependencyKey, UnsupportedFunctionError
 from fidem.core.di.effects import (
+    DependencyModel,
     EffectDependencyContainer,
     EffectDependencyDef,
     EffectDependencyLifetime,
@@ -21,8 +22,7 @@ from fidem.core.di.effects import (
 from fidem.core.effects import DatabaseEffect, Effect, EffectName, EffectVersion
 from fidem.core.errors import Error
 from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
-from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
-from fidem.core.operation_engine.definitions import EventDef
+from fidem.core.middlewares import MiddlewareDef, MiddlewareName, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
     EffectCall,
@@ -31,13 +31,16 @@ from fidem.core.operation_engine.instructions import (
     OperationEngine,
     RunTransactionInstruction,
 )
+from fidem.core.operation_engine.model import OperationEngineModel
 from fidem.core.transactions import AnyTransaction, TransactionContext
 
 __all__ = [
+    "ApplicationModel",
     "CallNext",
     "DuplicateEffectDefError",
     "EffectDef",
     "EffectMiddleware",
+    "EffectModel",
     "EffectNotDefinedError",
     "Environment",
     "EnvironmentAlreadyStartedError",
@@ -62,11 +65,39 @@ class EffectDef[EffectT: Effect[Any]]:
     """Replace the environment middlewares, `None` keeps them."""
 
 
+@dataclass(frozen=True, slots=True)
+class EffectModel:
+    definition: EffectDef[Any]
+    middlewares: Sequence[MiddlewareName]
+    """The middlewares that run, from the outer one: the own ones of the effect replace the environment ones."""
+    handler: BoundFunction
+    """The handler with its parameters bound to the dependencies."""
+
+
+@dataclass(frozen=True, slots=True)
+class ApplicationModel:
+    """The resolved links of the definitions of the application for those who show or check it."""
+
+    operation_engine: OperationEngineModel
+    effects: Sequence[EffectModel]
+    dependencies: Sequence[DependencyModel]
+    """Builtin dependencies, then the declared ones."""
+
+    @property
+    def services(self) -> Sequence[DependencyModel]:
+        """Declared dependencies of the `SERVICE` lifetime, the builtin `Environment` of this lifetime is no service."""
+        return tuple(
+            dependency
+            for dependency in self.dependencies
+            if dependency.lifetime is EffectDependencyLifetime.SERVICE and dependency.factory is not None
+        )
+
+
 class Environment(AbstractAsyncContextManager["Environment", None], ABC):
     @property
     @abstractmethod
-    def event_defs(self) -> Collection[EventDef[Any]]:
-        """Declared events, by which a delivery finds the type of its event and its handlers."""
+    def model(self) -> ApplicationModel:
+        """The resolved links of the definitions, built once on creation."""
         raise NotImplementedError
 
     @abstractmethod
@@ -113,6 +144,7 @@ class EnvironmentAlreadyStartedError(Error):
 
 @dataclass(frozen=True, slots=True)
 class _PreparedEffect:
+    model: EffectModel
     handler: PreparedEffectHandler
     middlewares: Sequence[EffectMiddleware]
 
@@ -139,6 +171,11 @@ class EnvironmentImpl(Environment):
             effect_type: self._prepare_effect(effect_def, effect_middleware_defs)
             for effect_type, effect_def in type_to_effect_def.items()
         }
+        self._model: ApplicationModel = ApplicationModel(
+            operation_engine=operation_engine.model,
+            effects=tuple(prepared_effect.model for prepared_effect in self._type_to_effect.values()),
+            dependencies=self._dependency_container.dependencies,
+        )
         self._application_scope: Scope | None = None
         # Replaced on start, closing it before is a no-op.
         self._service_scope: Scope = Scope({})
@@ -160,18 +197,27 @@ class EnvironmentImpl(Environment):
         for middleware_def in middleware_defs:
             if not iscoroutinefunction(middleware_def.middleware):
                 raise UnsupportedFunctionError(middleware_def.middleware)
+        handler = self._dependency_container.prepare_effect_handler(
+            effect_type=effect_def.effect_type,
+            handler=effect_def.handler,
+            in_transaction=issubclass(effect_def.effect_type, DatabaseEffect),
+        )
         return _PreparedEffect(
-            handler=self._dependency_container.prepare_effect_handler(
-                effect_type=effect_def.effect_type,
-                handler=effect_def.handler,
-                in_transaction=issubclass(effect_def.effect_type, DatabaseEffect),
+            model=EffectModel(
+                definition=effect_def,
+                middlewares=tuple(middleware_def.name for middleware_def in middleware_defs),
+                handler=BoundFunction(
+                    function=effect_def.handler,
+                    arguments=tuple(scoped.argument for scoped in handler.arguments),
+                ),
             ),
+            handler=handler,
             middlewares=tuple(middleware_def.middleware for middleware_def in middleware_defs),
         )
 
     @property
-    def event_defs(self) -> Collection[EventDef[Any]]:
-        return self._operation_engine.event_defs
+    def model(self) -> ApplicationModel:
+        return self._model
 
     async def __aenter__(self) -> Self:
         if self._application_scope is not None:

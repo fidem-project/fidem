@@ -154,6 +154,9 @@ def place_order_handler(cmd: PlaceOrderCommand) -> StagedEffectful[Order]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="ephemeral-command",
+        version="1",
+        role="main",
         definitions=[
             place_order_handler,
             handle_get_user,

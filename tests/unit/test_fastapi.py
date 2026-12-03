@@ -11,7 +11,6 @@ from httpx import ASGITransport, AsyncClient, Response
 from fidem import (
     Command,
     EnvironmentNotStartedError,
-    Fidem,
     MessageId,
     Query,
     command,
@@ -23,6 +22,7 @@ from fidem import (
 )
 from fidem.core._ids import message_id_from_key
 from fidem.ext.fastapi import Handle, handle_dependency, lifespan
+from tests.applications import make_fidem
 
 
 @guard_input("token")
@@ -115,7 +115,7 @@ async def get_ping(handle: NoInputsHandleDep) -> str:
 
 
 def create_app() -> FastAPI:
-    fidem = Fidem(definitions=[Token, current_user, greet, remember, ping])
+    fidem = make_fidem(definitions=[Token, current_user, greet, remember, ping])
     app = FastAPI(lifespan=lifespan(fidem))
     app.include_router(router)
     return app

@@ -6,16 +6,20 @@ from fidem.core.di.core import DependencyKey
 from fidem.core.di.effects import DependencyLifetimeError, EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.environment import EffectDef, Environment, EnvironmentImpl, EnvironmentNotStartedError
 from fidem.core.messages import MessageId
-from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.testing import YieldStep
 from tests.effects import TestInternalEffect
 from tests.messages import TestCommand, TestEvent
 from tests.stubs import GeneratorFunctionStub
-from tests.unit.environment.helpers import Config, Resource, make_instruction, make_operation_engine_mock
+from tests.unit.environment.helpers import (
+    ENVIRONMENT_KEY,
+    Config,
+    Resource,
+    make_instruction,
+    make_operation_engine_mock,
+)
 
 SERVICE = EffectDependencyLifetime.SERVICE
 MESSAGE = EffectDependencyLifetime.MESSAGE
-ENVIRONMENT_KEY = DependencyKey(name="environment", type=Environment)
 
 
 class Service:
@@ -275,10 +279,3 @@ class TestDeliver:
         )
         assert message_ids == [MessageId("event:handler")]
         assert type(message_ids[0]) is MessageId
-
-    def test_exposes_event_defs_of_engine(self) -> None:
-        event_defs = [EventDef("test", TestEvent)]
-
-        environment = EnvironmentImpl(operation_engine=make_operation_engine_mock(event_defs=event_defs))
-
-        assert environment.event_defs is event_defs

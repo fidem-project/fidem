@@ -189,6 +189,9 @@ def get_statement(query: GetStatementQuery) -> QueryEffectful[Statement]:
 
 async def main() -> None:
     fidem = Fidem(
+        name="queries",
+        version="1",
+        role="main",
         definitions=[
             transfer,
             get_statement,
