@@ -234,8 +234,8 @@ def make_environment(pool: Pool, command_defs: Collection[CommandDef[Any]]) -> E
             *AsyncpgOutbox().effect_defs,
         ],
         dependency_defs=[
-            EffectDependencyDef(shared_pool),
-            EffectDependencyDef(serializer),
+            EffectDependencyDef("shared_pool", shared_pool),
+            EffectDependencyDef("serializer", serializer),
             AsyncpgConnectionDef(),
         ],
     )

@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator, Generator, MutableSequence
+from collections.abc import AsyncGenerator, Generator, MutableSequence, Sequence
 from typing import Any, NewType, Protocol
 
 import pytest
@@ -46,6 +46,11 @@ def make_service() -> Effectful[Service, QueryEffect]:
     return Service()
 
 
+def make_other_service() -> Effectful[OtherService, QueryEffect]:
+    yield from ()
+    return OtherService()
+
+
 class SpecialService(Service):
     pass
 
@@ -65,10 +70,10 @@ class TestGuardProvider:
             yield from ()
             return Service()
 
-        provider = GuardProvider.make(GuardDef(service))
+        provider = GuardProvider.make(GuardDef("service", service))
 
         assert provider.parameters == {"other": OtherService}
-        assert provider.key == DependencyKey(name="", type=Service)
+        assert provider.key == DependencyKey(name="service", type=Service)
         assert provider.guard is service
 
     def test_raises_unsupported_function_error_when_guard_is_plain_function(self) -> None:
@@ -76,13 +81,13 @@ class TestGuardProvider:
             return Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            GuardProvider.make(GuardDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
+            GuardProvider.make(GuardDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
 
         assert exc_info.value.args == (service,)
 
     def test_raises_unsupported_function_error_when_guard_is_class(self) -> None:
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            GuardProvider.make(GuardDef(Service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
+            GuardProvider.make(GuardDef("Service", Service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
 
         assert exc_info.value.args == (Service,)
 
@@ -91,7 +96,7 @@ class TestGuardProvider:
             return Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            GuardProvider.make(GuardDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
+            GuardProvider.make(GuardDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
 
         assert exc_info.value.args == (service,)
 
@@ -100,7 +105,7 @@ class TestGuardProvider:
             yield Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            GuardProvider.make(GuardDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
+            GuardProvider.make(GuardDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong guard
 
         assert exc_info.value.args == (service,)
 
@@ -110,7 +115,7 @@ class TestGuardProvider:
             return Service()
 
         with pytest.raises(UnsupportedReturnTypeError) as exc_info:
-            GuardProvider.make(GuardDef(service))
+            GuardProvider.make(GuardDef("service", service))
 
         assert exc_info.value.args == (service, Generator[QueryEffect, Any, Service])
 
@@ -120,7 +125,7 @@ class TestGuardProvider:
             return Service()
 
         with pytest.raises(MissingAnnotationError) as exc_info:
-            GuardProvider.make(GuardDef(service))
+            GuardProvider.make(GuardDef("service", service))
 
         assert exc_info.value.args == (service, "return")
 
@@ -145,7 +150,7 @@ class TestMessageHandlerPreparation:
             return service
 
         result = Service()
-        container = GuardContainer(guard_defs=[GuardDef(service)], message_types=[TestCommand])
+        container = GuardContainer(guard_defs=[GuardDef("service", service)], message_types=[TestCommand])
         prepared = container.prepare(TestCommand, [handler])
         values = make_values()
 
@@ -164,7 +169,7 @@ class TestMessageHandlerPreparation:
             return "command_result"
 
         messages: MutableSequence[Message[Any]] = []
-        container = GuardContainer(guard_defs=[GuardDef(service)], message_types=[TestCommand])
+        container = GuardContainer(guard_defs=[GuardDef("service", service)], message_types=[TestCommand])
         prepared = container.prepare(TestCommand, [handler])
 
         run_steps(prepared, make_values())
@@ -177,13 +182,13 @@ class TestMessageHandlerPreparation:
             return "command_result"
 
         container = GuardContainer(
-            guard_defs=[GuardDef(make_service, type=OtherService)],
+            guard_defs=[GuardDef("make_service", make_service, type=OtherService)],
             message_types=[TestCommand],
         )
 
         prepared = container.prepare(TestCommand, [handler])
 
-        assert [step.provider.key for step in prepared.steps] == [DependencyKey(name="", type=OtherService)]
+        assert [step.provider.key for step in prepared.steps] == [DependencyKey(name="make_service", type=OtherService)]
 
     def test_matches_guard_by_name_from_guard_def_when_types_are_same(self) -> None:
         def handler(second: Service) -> Effectful[str, Effect[Any]]:
@@ -192,8 +197,8 @@ class TestMessageHandlerPreparation:
 
         container = GuardContainer(
             guard_defs=[
-                GuardDef(make_service, name="first"),
-                GuardDef(make_service, name="second"),
+                GuardDef("first", make_service),
+                GuardDef("second", make_service),
             ],
             message_types=[TestCommand],
         )
@@ -211,12 +216,12 @@ class TestMessageHandlerPreparation:
             yield from ()
             return "command_result"
 
-        container = GuardContainer(guard_defs=[GuardDef(service)], message_types=[TestCommand, OtherCommand])
+        container = GuardContainer(guard_defs=[GuardDef("service", service)], message_types=[TestCommand, OtherCommand])
 
         with pytest.raises(DependencyNotFoundError) as exc_info:
             container.prepare(TestCommand, [handler])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=Service), "command", OtherCommand)
+        assert exc_info.value.args == (DependencyKey(name="service", type=Service), "command", OtherCommand)
 
     def test_collects_guards_in_topological_order(self) -> None:
         def other(message_id: MessageId) -> Effectful[OtherService, QueryEffect]:
@@ -231,7 +236,9 @@ class TestMessageHandlerPreparation:
             yield from ()
             return "command_result"
 
-        container = GuardContainer(guard_defs=[GuardDef(service), GuardDef(other)], message_types=[TestCommand])
+        container = GuardContainer(
+            guard_defs=[GuardDef("service", service), GuardDef("other", other)], message_types=[TestCommand]
+        )
 
         prepared = container.prepare(TestCommand, [handler])
 
@@ -242,7 +249,7 @@ class TestMessageHandlerPreparation:
             yield from ()
             return "command_result"
 
-        container = GuardContainer(guard_defs=[GuardDef(make_service)], message_types=[TestCommand])
+        container = GuardContainer(guard_defs=[GuardDef("make_service", make_service)], message_types=[TestCommand])
 
         prepared = container.prepare(TestCommand, [handler])
 
@@ -265,7 +272,9 @@ class TestMessageHandlerPreparation:
             yield from ()
             return "command_result"
 
-        container = GuardContainer(guard_defs=[GuardDef(service), GuardDef(other)], message_types=[TestCommand])
+        container = GuardContainer(
+            guard_defs=[GuardDef("service", service), GuardDef("other", other)], message_types=[TestCommand]
+        )
 
         prepared = container.prepare(TestCommand, [middleware, handler])
 
@@ -286,7 +295,7 @@ class TestGuardValidation:
             return Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            GuardContainer(guard_defs=[GuardDef(service)])  # pyright: ignore[reportArgumentType] - checks a wrong guard
+            GuardContainer(guard_defs=[GuardDef("service", service)])  # pyright: ignore[reportArgumentType] - checks a wrong guard
 
         assert exc_info.value.args == (service,)
 
@@ -296,7 +305,7 @@ class TestGuardValidation:
             return Service()
 
         with pytest.raises(DependencyNotFoundError):
-            GuardContainer(guard_defs=[GuardDef(service)], message_types=[TestCommand])
+            GuardContainer(guard_defs=[GuardDef("service", service)], message_types=[TestCommand])
 
     def test_raises_duplicate_dependency_error_when_guard_has_builtin_key(self) -> None:
         def message_id() -> Effectful[MessageId, QueryEffect]:
@@ -304,7 +313,7 @@ class TestGuardValidation:
             return MessageId("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            GuardContainer(guard_defs=[GuardDef(message_id, name="message_id")])
+            GuardContainer(guard_defs=[GuardDef("message_id", message_id)])
 
         assert exc_info.value.args == (MESSAGE_ID_KEY,)
 
@@ -318,9 +327,27 @@ class TestGuardValidation:
             return id_type("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            GuardContainer(guard_defs=[GuardDef(user_message_id, type=id_type)])
+            GuardContainer(guard_defs=[GuardDef("user_message_id", user_message_id, type=id_type)])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=id_type),)
+        assert exc_info.value.args == (DependencyKey(name="user_message_id", type=id_type),)
+
+    @pytest.mark.parametrize(
+        argnames="guard_defs",
+        argvalues=[
+            [GuardDef("service", make_service), GuardDef("service", make_other_service)],
+            [GuardInputDef("service", Service), GuardInputDef("service", OtherService)],
+            [GuardDef("service", make_service), GuardInputDef("service", OtherService)],
+        ],
+        ids=["guards", "inputs", "guard_and_input"],
+    )
+    def test_raises_duplicate_dependency_error_when_declarations_of_different_types_have_same_name(
+        self,
+        guard_defs: Sequence[GuardDef[Any] | GuardInputDef[Any]],
+    ) -> None:
+        with pytest.raises(DuplicateDependencyError) as exc_info:
+            GuardContainer(guard_defs=guard_defs)
+
+        assert exc_info.value.args == (DependencyKey(name="service", type=Service),)
 
 
 class TestGuardInputValidation:
@@ -328,7 +355,7 @@ class TestGuardInputValidation:
         token_type = NewType("token_type", str)
 
         with pytest.raises(UnsupportedGuardInputTypeError) as exc_info:
-            GuardContainer(guard_defs=[GuardInputDef(token_type)])  # pyright: ignore[reportArgumentType] - checks a wrong input type
+            GuardContainer(guard_defs=[GuardInputDef("token_type", token_type)])  # pyright: ignore[reportArgumentType] - checks a wrong input type
 
         assert exc_info.value.args == (token_type,)
 
@@ -342,18 +369,17 @@ class TestGuardInputValidation:
         input_type: type[Any],
     ) -> None:
         with pytest.raises(UnsupportedGuardInputTypeError) as exc_info:
-            GuardContainer(guard_defs=[GuardInputDef(input_type)])
+            GuardContainer(guard_defs=[GuardInputDef("input_type", input_type)])
 
         assert exc_info.value.args == (input_type,)
 
     @pytest.mark.parametrize(
         argnames=("input_type", "guard_def"),
         argvalues=[
-            (Service, GuardDef(make_service, name="service")),
-            (Service, GuardDef(make_special_service)),
-            (SpecialService, GuardDef(make_service)),
+            (Service, GuardDef("make_special_service", make_special_service)),
+            (SpecialService, GuardDef("make_service", make_service)),
         ],
-        ids=["named_guard_of_input_type", "guard_of_input_subclass", "guard_of_input_base"],
+        ids=["guard_of_input_subclass", "guard_of_input_base"],
     )
     def test_raises_duplicate_dependency_error_when_guard_value_could_be_taken_for_input(
         self,
@@ -361,19 +387,19 @@ class TestGuardInputValidation:
         guard_def: GuardDef[Any],
     ) -> None:
         with pytest.raises(DuplicateDependencyError):
-            GuardContainer(guard_defs=[GuardInputDef(input_type), guard_def])
+            GuardContainer(guard_defs=[GuardInputDef("input_type", input_type), guard_def])
 
     def test_raises_duplicate_dependency_error_when_input_is_declared_twice(self) -> None:
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            GuardContainer(guard_defs=[GuardInputDef(Service), GuardInputDef(Service)])
+            GuardContainer(guard_defs=[GuardInputDef("first", Service), GuardInputDef("second", Service)])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=Service),)
+        assert exc_info.value.args == (DependencyKey(name="first", type=Service),)
 
     def test_raises_duplicate_dependency_error_when_guard_returns_input_type(self) -> None:
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            GuardContainer(guard_defs=[GuardInputDef(Service), GuardDef(make_service)])
+            GuardContainer(guard_defs=[GuardInputDef("service", Service), GuardDef("make_service", make_service)])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=Service),)
+        assert exc_info.value.args == (DependencyKey(name="make_service", type=Service),)
 
     def test_collects_inputs_guards_need(self) -> None:
         def service(other: OtherService) -> Effectful[Service, QueryEffect]:
@@ -385,11 +411,17 @@ class TestGuardInputValidation:
             return "result"
 
         container = GuardContainer(
-            guard_defs=[GuardDef(service), GuardInputDef(OtherService), GuardInputDef(OtherCommand)],
+            guard_defs=[
+                GuardDef("service", service),
+                GuardInputDef("other_service", OtherService),
+                GuardInputDef("other_command", OtherCommand),
+            ],
             message_types=[TestCommand],
         )
 
-        assert container.prepare(TestCommand, [handler]).input_keys == {DependencyKey(name="", type=OtherService)}
+        assert container.prepare(TestCommand, [handler]).input_keys == {
+            DependencyKey(name="other_service", type=OtherService)
+        }
 
 
 MESSAGE = TestCommand()

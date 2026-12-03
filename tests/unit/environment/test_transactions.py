@@ -5,8 +5,9 @@ from typing import Any
 import pytest
 
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
-from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EnvironmentImpl
+from fidem.core.environment import CallNext, EffectDef, EffectMiddleware, EnvironmentImpl
 from fidem.core.messages import AtomicEffectful, StagedEffectful
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import AtomicCommandDef, StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import (
@@ -82,7 +83,7 @@ class TestTransactions:
         environment = self._make_environment(
             operation_engine=make_operation_engine_mock(self._in_transaction(write_plan)),
             handler=self._make_handler([]),
-            connection_def=EffectDependencyDef(connection, lifetime=EffectDependencyLifetime.TRANSACTION),
+            connection_def=EffectDependencyDef("connection", connection, lifetime=EffectDependencyLifetime.TRANSACTION),
         )
 
         async with environment:
@@ -187,7 +188,7 @@ class TestTransactions:
             operation_engine=OperationEngineImpl(command_defs=[StagedCommandDef("test", TestCommand, command_handler)]),
             handler=handler,
             connection_def=self._make_connection_def(events),
-            middleware_defs=[EffectMiddlewareDef(retry)],
+            middleware_defs=[MiddlewareDef("retry", retry)],
         )
 
         async with environment:
@@ -238,7 +239,7 @@ class TestTransactions:
         environment = self._make_environment(
             operation_engine=make_operation_engine_mock(execution_plan),
             handler=self._make_handler([]),
-            connection_def=EffectDependencyDef(connection, lifetime=EffectDependencyLifetime.TRANSACTION),
+            connection_def=EffectDependencyDef("connection", connection, lifetime=EffectDependencyLifetime.TRANSACTION),
         )
 
         async with environment:
@@ -254,7 +255,7 @@ class TestTransactions:
         operation_engine: OperationEngine,
         handler: Callable[..., Awaitable[object]],
         connection_def: EffectDependencyDef[Any],
-        middleware_defs: Sequence[EffectMiddlewareDef] | None = None,
+        middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] | None = None,
     ) -> EnvironmentImpl:
         return EnvironmentImpl(
             operation_engine=operation_engine,
@@ -296,4 +297,4 @@ class TestTransactions:
                 raise
             events.append("commit")
 
-        return EffectDependencyDef(connection, lifetime=EffectDependencyLifetime.TRANSACTION)
+        return EffectDependencyDef("connection", connection, lifetime=EffectDependencyLifetime.TRANSACTION)

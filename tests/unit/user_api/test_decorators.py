@@ -33,21 +33,20 @@ from fidem import (
     event_handler,
     guard,
     guard_input,
+    instance,
     middleware,
     query,
     query_handler,
 )
-from fidem._decorators import declared_definition, effect_middleware_def, is_declared, message_middleware_def
+from fidem._decorators import declared_definition, is_declared, middleware_def
 from fidem.core import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
     EffectDef,
     EffectDependencyDef,
-    EffectMiddlewareDef,
     EventDef,
     GuardDef,
     GuardInputDef,
-    MessageMiddlewareDef,
     MissingAnnotationError,
     QueryDef,
     StagedCommandDef,
@@ -57,6 +56,7 @@ from fidem.core import (
 )
 from fidem.core.di.core import get_parameters, get_return_type
 from fidem.core.environment import CallNext
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.instructions import EffectCall
 from fidem.errors import AlreadyDeclaredError, HandledTypeError, UndeclaredClassError
 from tests.ids import type_name
@@ -78,6 +78,11 @@ class SavedEvent(Event):
 @dataclass(frozen=True, slots=True)
 class GetQuery(Query[str]):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    url: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,7 +274,7 @@ class TestCommandHandler:
         assert isinstance(declared_definition(save), AtomicCommandDef)
 
     def test_passes_options(self) -> None:
-        middleware_def = MessageMiddlewareDef(name="named", middleware=logging_middleware)
+        middleware_def = MiddlewareDef(name="named", middleware=logging_middleware)
 
         @command_handler(middlewares=[logging_middleware, middleware_def], mode=ExecutionMode.DURABLE)
         def save(command: SaveCommand) -> StagedEffectful[str]:
@@ -280,7 +285,7 @@ class TestCommandHandler:
 
         assert isinstance(definition, StagedCommandDef)
         assert definition.middleware_defs == (
-            MessageMiddlewareDef(name="logging_middleware", middleware=logging_middleware),
+            MiddlewareDef(name="logging_middleware", middleware=logging_middleware),
             middleware_def,
         )
         assert definition.execution_mode == ExecutionMode.DURABLE
@@ -481,7 +486,7 @@ class TestQueryHandler:
             message_type=GetQuery,
             handler=get,
             version=2,
-            middleware_defs=(MessageMiddlewareDef(name="logging_middleware", middleware=logging_middleware),),
+            middleware_defs=(MiddlewareDef(name="logging_middleware", middleware=logging_middleware),),
         )
 
     def test_raises_undeclared_class_error_when_query_class_has_no_query_decorator(self) -> None:
@@ -548,7 +553,15 @@ class TestGuard:
             yield from ()
             raise NotImplementedError
 
-        assert declared_definition(current_user) == GuardDef(guard=current_user, name="user", type=str)
+        assert declared_definition(current_user) == GuardDef(name="user", guard=current_user, type=str)
+
+    def test_names_guard_after_function(self) -> None:
+        @guard
+        def current_user() -> Effectful[str, QueryEffect]:
+            yield from ()
+            raise NotImplementedError
+
+        assert declared_definition(current_user) == GuardDef(name="current_user", guard=current_user)
 
 
 class TestEffectHandler:
@@ -562,7 +575,7 @@ class TestEffectHandler:
             effect_type=LoadEffect,
             handler=load,
             version=4,
-            middleware_defs=(EffectMiddlewareDef(pass_effect),),
+            middleware_defs=(MiddlewareDef("pass_effect", pass_effect),),
         )
 
     def test_keeps_middlewares_of_environment_without_middlewares(self) -> None:
@@ -652,9 +665,9 @@ class TestDependency:
             yield "resource"
 
         assert declared_definition(resource) == EffectDependencyDef(
+            name="named",
             factory=resource,
             lifetime=EffectDependencyLifetime.SERVICE,
-            name="named",
             type=object,
         )
 
@@ -663,7 +676,7 @@ class TestDependency:
         async def resource() -> AsyncGenerator[str]:
             yield "resource"
 
-        assert declared_definition(resource) == EffectDependencyDef(factory=resource)
+        assert declared_definition(resource) == EffectDependencyDef(name="resource", factory=resource)
 
     async def test_makes_factory_of_async_function(self) -> None:
         @dependency
@@ -684,14 +697,14 @@ class TestMiddleware:
         def log() -> MessageMiddlewareEffectful[object]:
             return (yield from Proceed())
 
-        assert message_middleware_def(log) == MessageMiddlewareDef(name="log", middleware=log)
+        assert middleware_def(log) == MiddlewareDef(name="log", middleware=log)
 
     def test_names_middleware(self) -> None:
         @middleware(name="logging")
         def log() -> MessageMiddlewareEffectful[object]:
             return (yield from Proceed())
 
-        assert message_middleware_def(log) == MessageMiddlewareDef(name="logging", middleware=log)
+        assert middleware_def(log) == MiddlewareDef(name="logging", middleware=log)
 
     def test_declares_no_definition(self) -> None:
         @middleware
@@ -708,8 +721,35 @@ class TestEffectMiddleware:
         async def log(effect_call: EffectCall, call_next: CallNext) -> object:
             return await call_next()
 
-        assert effect_middleware_def(log) == EffectMiddlewareDef(log)
+        assert middleware_def(log) == MiddlewareDef("log", log)
         assert not is_declared(log)
+
+    def test_names_middleware(self) -> None:
+        @effect_middleware(name="logging")
+        async def log(effect_call: EffectCall, call_next: CallNext) -> object:
+            return await call_next()
+
+        assert middleware_def(log) == MiddlewareDef("logging", log)
+
+    def test_names_plain_function_after_itself(self) -> None:
+        async def log(effect_call: EffectCall, call_next: CallNext) -> object:
+            return await call_next()
+
+        assert middleware_def(log) == MiddlewareDef("log", log)
+
+
+class TestInstance:
+    def test_names_dependency_after_path_of_class_of_object(self) -> None:
+        definition = instance(Settings("db://"))
+
+        assert definition.name == "tests.unit.user_api.test_decorators.Settings"
+        assert definition.type is Settings
+
+    def test_names_dependency(self) -> None:
+        definition = instance(Settings("db://"), name="settings", type=object)
+
+        assert definition.name == "settings"
+        assert definition.type is object
 
 
 class TestMarks:
@@ -740,7 +780,7 @@ class TestMarks:
             pass
 
         with pytest.raises(AlreadyDeclaredError) as exc_info:
-            guard_input(Token)
+            guard_input("token")(Token)
 
         assert exc_info.value.args == (Token,)
 
@@ -762,11 +802,11 @@ class TestClasses:
         assert declared_definition(ReplacedEvent) == EventDef(name="replaced", event_type=ReplacedEvent)
 
     def test_returns_guard_input(self) -> None:
-        @guard_input
+        @guard_input("token")
         class Token:
             pass
 
-        assert declared_definition(Token) == GuardInputDef(Token)
+        assert declared_definition(Token) == GuardInputDef("token", Token)
 
     def test_declares_no_definition_for_command_class(self) -> None:
         assert not is_declared(SaveCommand)

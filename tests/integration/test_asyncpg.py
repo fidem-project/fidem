@@ -506,7 +506,7 @@ def make_environment(
             EffectDef("fail_query", FailQueryEffect, handle_fail_query),
         ],
         dependency_defs=[
-            EffectDependencyDef(shared_pool),
+            EffectDependencyDef("shared_pool", shared_pool),
             AsyncpgConnectionDef() if connection_def is None else connection_def,
         ],
     )

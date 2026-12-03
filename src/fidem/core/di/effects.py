@@ -21,6 +21,7 @@ from itertools import chain
 from types import TracebackType
 from typing import Any, ClassVar, Final, Self
 
+from fidem.core._validation import check_unique
 from fidem.core.di.core import (
     MESSAGE_ID_KEY,
     MESSAGE_KEY,
@@ -28,6 +29,7 @@ from fidem.core.di.core import (
     DependencyGraph,
     DependencyKey,
     DependencyName,
+    DuplicateDependencyError,
     Node,
     ParameterName,
     Provider,
@@ -96,9 +98,10 @@ type DependencyFactory[DependencyT] = Callable[..., AsyncIterator[DependencyT]]
 
 @dataclass(slots=True, frozen=True)
 class EffectDependencyDef[DependencyT]:
+    name: DependencyName
+    """A name unique among the dependencies, a parameter with this name chooses it among dependencies of one type."""
     factory: DependencyFactory[DependencyT]
     lifetime: EffectDependencyLifetime = EffectDependencyLifetime.APPLICATION
-    name: DependencyName = ""
     type: object = None
     """The type the factory yields is used when the type is not set."""
 
@@ -333,8 +336,15 @@ class EffectDependencyContainer:
             **self._BUILTIN_NODES,
             **{Node(key=key): EffectDependencyLifetime.SERVICE for key in self._service_dependencies},
         }
+        providers = tuple(EffectProvider.make(dependency_def) for dependency_def in dependency_defs)
+        # A name addresses a declaration, so it is unique by itself. Builtin dependencies are no declarations.
+        check_unique(
+            defs=[provider.key for provider in providers],
+            get_key=lambda key: key.name,
+            duplicate_error_type=lambda same_name: DuplicateDependencyError(same_name[0]),
+        )
         self._graph: DependencyGraph[EffectProvider] = DependencyGraph(
-            providers=tuple(EffectProvider.make(dependency_def) for dependency_def in dependency_defs),
+            providers=providers,
             subject_key=EFFECT_KEY,
             subject_types=effect_types,
             builtin_nodes=tuple(builtin_nodes),

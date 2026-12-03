@@ -2,6 +2,7 @@ from collections.abc import Callable, Collection, Mapping, MutableMapping, Seque
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from fidem.core._validation import check_unique
 from fidem.core.di.core import (
     MESSAGE_ID_KEY,
     MESSAGE_KEY,
@@ -10,6 +11,7 @@ from fidem.core.di.core import (
     DependencyGraph,
     DependencyKey,
     DependencyName,
+    DuplicateDependencyError,
     Node,
     Provider,
     check_generator_function,
@@ -42,8 +44,9 @@ type Guard[ValueT] = Callable[..., Effectful[ValueT, QueryEffect]]
 
 @dataclass(slots=True, frozen=True)
 class GuardDef[ValueT]:
+    name: DependencyName
+    """A name unique among the guards and the inputs, the stream of the guard effects is derived from it."""
     guard: Guard[ValueT]
-    name: DependencyName = ""
     type: object = None
     """The type of the value the guard returns is used when the type is not set."""
 
@@ -55,6 +58,8 @@ class GuardInputDef[InputT]:
     An input is matched by `isinstance` with its type, so the type is a class of its own, not `str` or a `NewType`.
     """
 
+    name: DependencyName
+    """A name unique among the guards and the inputs."""
     input_type: type[InputT]
 
 
@@ -75,15 +80,15 @@ class GuardInputNotDefinedError(Error):
 class AmbiguousGuardInputError(Error):
     """An input matches several declared inputs, or several inputs match one."""
 
-    def __init__(self, input_types: Collection[object]) -> None:
-        super().__init__(input_types)
+    def __init__(self, input_keys: Collection[DependencyKey]) -> None:
+        super().__init__(input_keys)
 
 
 class MissingGuardInputError(Error):
     """The guards of the operation need inputs the caller did not pass."""
 
-    def __init__(self, input_types: Collection[object]) -> None:
-        super().__init__(input_types)
+    def __init__(self, input_keys: Collection[DependencyKey]) -> None:
+        super().__init__(input_keys)
 
 
 @dataclass(slots=True, frozen=True)
@@ -106,10 +111,6 @@ class GuardProvider(Provider):
             parameters=get_parameters(guard),
             guard=guard,
         )
-
-
-def _make_input_key(input_type: type[Any]) -> DependencyKey:
-    return DependencyKey(name="", type=input_type)
 
 
 type GuardValues = MutableMapping[DependencyKey, object]
@@ -152,22 +153,42 @@ class GuardContainer:
         guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
         message_types: Collection[type[Message[Any]]] = (),
     ) -> None:
-        self._input_types: Sequence[type[Any]] = tuple(
-            self._check_input_type(guard_def.input_type)
-            for guard_def in guard_defs
-            if isinstance(guard_def, GuardInputDef)
+        self._type_to_input_key: Mapping[type[Any], DependencyKey] = self._make_input_keys(guard_defs)
+        providers = tuple(GuardProvider.make(guard_def) for guard_def in guard_defs if isinstance(guard_def, GuardDef))
+        # Inputs are builtin nodes of the graph, and they share the names with the guards.
+        check_unique(
+            defs=[*(provider.key for provider in providers), *self._type_to_input_key.values()],
+            get_key=lambda key: key.name,
+            duplicate_error_type=lambda same_name: DuplicateDependencyError(same_name[0]),
         )
         self._guard_builtin_nodes: Collection[Node] = (
             *self._BUILTIN_NODES,
-            *(Node(key=_make_input_key(input_type)) for input_type in self._input_types),
+            *(Node(key=key) for key in self._type_to_input_key.values()),
         )
-        providers = tuple(GuardProvider.make(guard_def) for guard_def in guard_defs if isinstance(guard_def, GuardDef))
         self._graph: DependencyGraph[GuardProvider] = DependencyGraph(
             providers=providers,
             subject_key=MESSAGE_KEY,
             subject_types=message_types,
             builtin_nodes=self._guard_builtin_nodes,
         )
+
+    @classmethod
+    def _make_input_keys(
+        cls,
+        guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]],
+    ) -> Mapping[type[Any], DependencyKey]:
+        input_keys = [
+            DependencyKey(name=guard_def.name, type=guard_def.input_type)
+            for guard_def in guard_defs
+            if isinstance(guard_def, GuardInputDef)
+        ]
+        # An input is matched by its type, so a second declaration of the type would make each input ambiguous.
+        check_unique(
+            defs=input_keys,
+            get_key=lambda key: key.type,
+            duplicate_error_type=lambda same_type: DuplicateDependencyError(same_type[0]),
+        )
+        return {cls._check_input_type(key.type): key for key in input_keys}
 
     @staticmethod
     def _check_input_type(input_type: object) -> type[Any]:
@@ -212,7 +233,7 @@ class GuardContainer:
                 builtin_nodes=guard_builtin_nodes,
             )
         )
-        input_keys = {_make_input_key(input_type) for input_type in self._input_types}
+        input_keys = frozenset(self._type_to_input_key.values())
         return PreparedGuards(
             steps=steps,
             functions=guarded_functions,
@@ -231,20 +252,20 @@ class GuardContainer:
         for guard_input in inputs:
             key = self._match_input(guard_input)
             if key in key_to_input:
-                raise AmbiguousGuardInputError([type(key_to_input[key]), type(guard_input)])
+                raise AmbiguousGuardInputError([key])
             key_to_input[key] = guard_input
         missing_keys = [key for key in required_keys if key not in key_to_input]
         if missing_keys:
-            raise MissingGuardInputError([key.type for key in missing_keys])
+            raise MissingGuardInputError(missing_keys)
         return key_to_input
 
     def _match_input(self, guard_input: object) -> DependencyKey:
-        input_types = [input_type for input_type in self._input_types if isinstance(guard_input, input_type)]
-        if not input_types:
+        keys = [key for input_type, key in self._type_to_input_key.items() if isinstance(guard_input, input_type)]
+        if not keys:
             raise GuardInputNotDefinedError(guard_input)
-        if len(input_types) > 1:
-            raise AmbiguousGuardInputError(input_types)
-        return _make_input_key(input_types[0])
+        if len(keys) > 1:
+            raise AmbiguousGuardInputError(keys)
+        return keys[0]
 
     def _bind(
         self,

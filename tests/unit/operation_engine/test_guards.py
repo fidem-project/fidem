@@ -53,7 +53,7 @@ class TestGuards:
         internal_effect = TestInternalEffect()
         external_effect = TestExternalReadEffect()
         command = TestCommand()
-        engine = make_engine(handler, [GuardDef(service), GuardDef(other)])
+        engine = make_engine(handler, [GuardDef("service", service), GuardDef("other", other)])
 
         assert_generator(
             generator=engine.handle(command, MESSAGE_ID),
@@ -74,7 +74,7 @@ class TestGuards:
             yield from ()
             return service
 
-        engine = make_engine(handler, [GuardDef(service)])
+        engine = make_engine(handler, [GuardDef("service", service)])
 
         first = run(engine.handle(TestCommand(), MESSAGE_ID))
         second = run(engine.handle(TestCommand(), MESSAGE_ID))
@@ -93,7 +93,7 @@ class TestGuards:
             yield from ()
             return type(service).__name__
 
-        engine = make_engine(handler, [GuardDef(service)])
+        engine = make_engine(handler, [GuardDef("service", service)])
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
         execution_plan.send(None)
 
@@ -114,7 +114,7 @@ class TestGuards:
             return "command_result"
 
         is_handler_called = False
-        engine = make_engine(handler, [GuardDef(service)])
+        engine = make_engine(handler, [GuardDef("service", service)])
 
         with pytest.raises(PermissionError, match="forbidden"):
             engine.handle(TestCommand(), MESSAGE_ID).send(None)
@@ -150,7 +150,7 @@ class TestGuards:
             return "command_result"
 
         is_guard_closed = False
-        engine = make_engine(handler, [GuardDef(service)])
+        engine = make_engine(handler, [GuardDef("service", service)])
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
             engine.handle(TestCommand(), MESSAGE_ID).send(None)
@@ -159,7 +159,10 @@ class TestGuards:
         assert is_guard_closed
 
     def test_generates_same_guard_effect_ids_for_same_message_id(self) -> None:
-        engine = make_engine(handle_service_with_three_effects, [GuardDef(make_service_with_two_effects)])
+        engine = make_engine(
+            handle_service_with_three_effects,
+            [GuardDef("make_service_with_two_effects", make_service_with_two_effects)],
+        )
 
         effect_ids1 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
         effect_ids2 = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
@@ -171,7 +174,10 @@ class TestGuards:
         handler_effect_ids = collect_effect_ids(
             make_engine(handle_with_three_effects).handle(TestCommand(), MESSAGE_ID)
         )
-        engine = make_engine(handle_service_with_three_effects, [GuardDef(make_service_with_two_effects)])
+        engine = make_engine(
+            handle_service_with_three_effects,
+            [GuardDef("make_service_with_two_effects", make_service_with_two_effects)],
+        )
 
         effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
 
@@ -190,8 +196,8 @@ class TestGuards:
         engine = make_engine(
             handler=handler,
             guard_defs=[
-                GuardDef(make_service_with_two_effects),
-                GuardDef(other),
+                GuardDef("make_service_with_two_effects", make_service_with_two_effects),
+                GuardDef("other", other),
             ],
         )
 

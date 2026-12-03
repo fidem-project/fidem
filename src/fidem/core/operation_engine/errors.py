@@ -8,14 +8,12 @@ from fidem.core.operation_engine.definitions import (
     AnyEventHandlerDef,
     EventDef,
     MessageDef,
-    MessageMiddlewareDef,
 )
 
 __all__ = [
     "DuplicateEventDefError",
     "DuplicateEventHandlerDefError",
     "DuplicateMessageDefError",
-    "DuplicateMessageMiddlewareDefError",
     "EventHandlerNotDefinedError",
     "EventNotDefinedError",
     "MessageNotDefinedError",
@@ -42,11 +40,6 @@ class DuplicateEventDefError(Error):
 class DuplicateEventHandlerDefError(Error):
     def __init__(self, handler_defs: Collection[AnyEventHandlerDef]) -> None:
         super().__init__(handler_defs)
-
-
-class DuplicateMessageMiddlewareDefError(Error):
-    def __init__(self, middleware_defs: Collection[MessageMiddlewareDef]) -> None:
-        super().__init__(middleware_defs)
 
 
 class MessageNotDefinedError(Error):

@@ -81,14 +81,16 @@ class TestEffectProvider:
         async def service(other: OtherService, *, base: BaseService) -> AsyncGenerator[Service]:
             yield Service()
 
-        provider = EffectProvider.make(EffectDependencyDef(service, lifetime=EffectDependencyLifetime.MESSAGE))
+        provider = EffectProvider.make(
+            EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.MESSAGE)
+        )
 
         assert provider.parameters == {"other": OtherService, "base": BaseService}
-        assert provider.key == DependencyKey(name="", type=Service)
+        assert provider.key == DependencyKey(name="service", type=Service)
         assert provider.lifetime == EffectDependencyLifetime.MESSAGE
 
     def test_takes_key_type_and_name_from_dependency_def_when_set(self) -> None:
-        provider = EffectProvider.make(EffectDependencyDef(make_service, name="service", type=BaseService))
+        provider = EffectProvider.make(EffectDependencyDef("service", make_service, type=BaseService))
 
         assert provider.key == DependencyKey(name="service", type=BaseService)
 
@@ -96,7 +98,7 @@ class TestEffectProvider:
         async def service() -> AsyncIterator[Service]:
             yield Service()
 
-        assert EffectProvider.make(EffectDependencyDef(service)).key.type is Service
+        assert EffectProvider.make(EffectDependencyDef("service", service)).key.type is Service
 
     async def test_enters_factory_up_to_yield_and_finishes_it_on_exit(self) -> None:
         async def service(other: OtherService) -> AsyncGenerator[Service]:
@@ -106,7 +108,7 @@ class TestEffectProvider:
 
         events: MutableSequence[str] = []
         result = Service()
-        context_manager = EffectProvider.make(EffectDependencyDef(service)).factory(other=OtherService())
+        context_manager = EffectProvider.make(EffectDependencyDef("service", service)).factory(other=OtherService())
 
         dependency = await context_manager.__aenter__()
         events_after_enter = list(events)
@@ -121,7 +123,7 @@ class TestEffectProvider:
             yield Service()  # pyright: ignore[reportReturnType] - checks a wrong annotation
 
         with pytest.raises(UnsupportedReturnTypeError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong annotation
+            EffectProvider.make(EffectDependencyDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong annotation
 
         assert exc_info.value.args == (service, Service)
 
@@ -130,7 +132,7 @@ class TestEffectProvider:
             return Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong factory
+            EffectProvider.make(EffectDependencyDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong factory
 
         assert exc_info.value.args == (service,)
 
@@ -139,7 +141,7 @@ class TestEffectProvider:
             return Service()
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))  # pyright: ignore[reportArgumentType] - checks a wrong factory
+            EffectProvider.make(EffectDependencyDef("service", service))  # pyright: ignore[reportArgumentType] - checks a wrong factory
 
         assert exc_info.value.args == (service,)
 
@@ -148,7 +150,7 @@ class TestEffectProvider:
             yield Service()
 
         with pytest.raises(MissingAnnotationError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))
+            EffectProvider.make(EffectDependencyDef("service", service))
 
         assert exc_info.value.args == (service, "return")
 
@@ -157,7 +159,7 @@ class TestEffectProvider:
             yield Service()
 
         with pytest.raises(MissingAnnotationError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))
+            EffectProvider.make(EffectDependencyDef("service", service))
 
         assert exc_info.value.args == (service, "other")
 
@@ -166,7 +168,7 @@ class TestEffectProvider:
             yield Service()
 
         with pytest.raises(UnresolvedAnnotationError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(service))
+            EffectProvider.make(EffectDependencyDef("service", service))
 
         assert exc_info.value.args == (service,)
 
@@ -188,7 +190,7 @@ class TestEffectProvider:
         }
 
         with pytest.raises(UnsupportedParameterError) as exc_info:
-            EffectProvider.make(EffectDependencyDef(factories[parameter]))
+            EffectProvider.make(EffectDependencyDef("factory", factories[parameter]))
 
         assert exc_info.value.args == (factories[parameter], parameter)
 
@@ -290,7 +292,7 @@ class TestDependencyMatching:
             calls.append(any_name)
 
         calls: MutableSequence[Service] = []
-        await run_handler(handler, [EffectDependencyDef(make_service, name="service")])
+        await run_handler(handler, [EffectDependencyDef("service", make_service)])
 
         assert [type(call) for call in calls] == [Service]
 
@@ -299,7 +301,7 @@ class TestDependencyMatching:
             calls.append(service)
 
         calls: MutableSequence[BaseService] = []
-        await run_handler(handler, [EffectDependencyDef(make_service)])
+        await run_handler(handler, [EffectDependencyDef("make_service", make_service)])
 
         assert [type(call) for call in calls] == [Service]
 
@@ -318,8 +320,8 @@ class TestDependencyMatching:
         await run_handler(
             handler=handler,
             dependency_defs=[
-                EffectDependencyDef(first, name="first"),
-                EffectDependencyDef(second, name="second", type=BaseService),
+                EffectDependencyDef("first", first),
+                EffectDependencyDef("second", second, type=BaseService),
             ],
         )
 
@@ -334,8 +336,8 @@ class TestDependencyMatching:
 
         container = EffectDependencyContainer(
             dependency_defs=[
-                EffectDependencyDef(make_service, name="first"),
-                EffectDependencyDef(base_service, name="second"),
+                EffectDependencyDef("first", make_service),
+                EffectDependencyDef("second", base_service),
             ],
             effect_types=[TestInternalEffect],
         )
@@ -354,7 +356,7 @@ class TestDependencyMatching:
             pass
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(make_other_service, name="service")],
+            dependency_defs=[EffectDependencyDef("service", make_other_service)],
             effect_types=[TestInternalEffect],
         )
 
@@ -367,7 +369,7 @@ class TestDependencyMatching:
         async def handler(service: object) -> None:
             pass
 
-        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef(make_service)])
+        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef("make_service", make_service)])
 
         with pytest.raises(DependencyNotFoundError):
             container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
@@ -386,7 +388,10 @@ class TestDependencyMatching:
         int_value = Generic[int]()
         await run_handler(
             handler=handler,
-            dependency_defs=[EffectDependencyDef(int_generic), EffectDependencyDef(str_generic)],
+            dependency_defs=[
+                EffectDependencyDef("int_generic", int_generic),
+                EffectDependencyDef("str_generic", str_generic),
+            ],
         )
 
         assert calls == [int_value]
@@ -398,7 +403,7 @@ class TestDependencyMatching:
         async def handler(generic: Generic[str]) -> None:
             pass
 
-        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef(int_generic)])
+        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef("int_generic", int_generic)])
 
         with pytest.raises(DependencyNotFoundError):
             container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
@@ -412,7 +417,7 @@ class TestDependencyMatching:
 
         calls: MutableSequence[Generic[Any]] = []
         int_value = Generic[int]()
-        await run_handler(handler, [EffectDependencyDef(int_generic, type=Generic)])
+        await run_handler(handler, [EffectDependencyDef("int_generic", int_generic, type=Generic)])
 
         assert calls == [int_value]
 
@@ -464,7 +469,7 @@ class TestBuiltinDependencies:
         effect = TestInternalEffect()
         await run_handler(
             handler=handler,
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT)],
             effect=effect,
         )
 
@@ -475,7 +480,7 @@ class TestBuiltinDependencies:
             yield EffectId("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(effect_id, name="effect_id")])
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef("effect_id", effect_id)])
 
         assert exc_info.value.args == (EFFECT_ID_KEY,)
 
@@ -492,9 +497,9 @@ class TestBuiltinDependencies:
             yield id_type("test")
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(other_id, type=id_type)])
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef("other_id", other_id, type=id_type)])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=id_type),)
+        assert exc_info.value.args == (DependencyKey(name="other_id", type=id_type),)
 
     def test_raises_duplicate_dependency_error_when_dependency_could_be_taken_for_transaction_context(self) -> None:
         class SpecialTransactionContext(TransactionContext):
@@ -504,9 +509,22 @@ class TestBuiltinDependencies:
             yield SpecialTransactionContext(transaction=IMPLICIT_WRITE_TRANSACTION)
 
         with pytest.raises(DuplicateDependencyError) as exc_info:
-            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(transaction_context)])
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef("transaction_context", transaction_context)])
 
-        assert exc_info.value.args == (DependencyKey(name="", type=SpecialTransactionContext),)
+        assert exc_info.value.args == (DependencyKey(name="transaction_context", type=SpecialTransactionContext),)
+
+    async def test_passes_dependency_named_after_builtin_with_other_type(self) -> None:
+        async def message_id() -> AsyncGenerator[Config]:
+            yield config
+
+        async def handler(message_id: Config) -> None:
+            calls.append(message_id)
+
+        calls: MutableSequence[Config] = []
+        config = Config()
+        await run_handler(handler, [EffectDependencyDef("message_id", message_id)])
+
+        assert calls == [config]
 
     async def test_does_not_pass_builtin_ids_into_str_parameter(self) -> None:
         async def dsn() -> AsyncGenerator[str]:
@@ -516,7 +534,7 @@ class TestBuiltinDependencies:
             calls.append(value)
 
         calls: MutableSequence[str] = []
-        await run_handler(handler, dependency_defs=[EffectDependencyDef(dsn)])
+        await run_handler(handler, dependency_defs=[EffectDependencyDef("dsn", dsn)])
 
         assert calls == ["postgresql://localhost"]
 
@@ -537,7 +555,7 @@ class TestBuiltinDependencies:
             pass
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT)],
             effect_types=[TestInternalEffect, TestExternalReadEffect],
         )
 
@@ -545,19 +563,19 @@ class TestBuiltinDependencies:
             container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
 
         assert exc_info.value.args == (
-            DependencyKey(name="", type=Service),
+            DependencyKey(name="service", type=Service),
             "effect",
             TestExternalReadEffect,
         )
 
 
 class TestDependencyValidation:
-    def test_raises_duplicate_dependency_error_when_dependencies_have_same_key(self) -> None:
+    def test_raises_duplicate_dependency_error_when_dependencies_of_different_types_have_same_name(self) -> None:
         with pytest.raises(DuplicateDependencyError) as exc_info:
             EffectDependencyContainer(
                 dependency_defs=[
-                    EffectDependencyDef(make_service, name="service"),
-                    EffectDependencyDef(make_service, name="service"),
+                    EffectDependencyDef("service", make_service),
+                    EffectDependencyDef("service", make_other_service),
                 ],
             )
 
@@ -572,7 +590,10 @@ class TestDependencyValidation:
 
         with pytest.raises(DependencyCycleError):
             EffectDependencyContainer(
-                dependency_defs=[EffectDependencyDef(service), EffectDependencyDef(other_service)],
+                dependency_defs=[
+                    EffectDependencyDef("service", service),
+                    EffectDependencyDef("other_service", other_service),
+                ],
             )
 
     @pytest.mark.parametrize(
@@ -596,14 +617,14 @@ class TestDependencyValidation:
         with pytest.raises(DependencyLifetimeError) as exc_info:
             EffectDependencyContainer(
                 dependency_defs=[
-                    EffectDependencyDef(service, lifetime=lifetime),
-                    EffectDependencyDef(make_other_service, lifetime=dependency_lifetime),
+                    EffectDependencyDef("service", service, lifetime=lifetime),
+                    EffectDependencyDef("make_other_service", make_other_service, lifetime=dependency_lifetime),
                 ],
             )
 
         assert exc_info.value.args == (
-            DependencyKey(name="", type=Service),
-            DependencyKey(name="", type=OtherService),
+            DependencyKey(name="service", type=Service),
+            DependencyKey(name="make_other_service", type=OtherService),
         )
 
     def test_raises_dependency_lifetime_error_when_application_dependency_depends_on_effect(self) -> None:
@@ -612,7 +633,7 @@ class TestDependencyValidation:
 
         with pytest.raises(DependencyLifetimeError):
             EffectDependencyContainer(
-                dependency_defs=[EffectDependencyDef(service)],
+                dependency_defs=[EffectDependencyDef("service", service)],
                 effect_types=[TestInternalEffect],
             )
 
@@ -622,17 +643,17 @@ class TestDependencyValidation:
 
         with pytest.raises(DependencyLifetimeError) as exc_info:
             EffectDependencyContainer(
-                dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.MESSAGE)],
+                dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.MESSAGE)],
             )
 
-        assert exc_info.value.args == (DependencyKey(name="", type=Service), EFFECT_ID_KEY)
+        assert exc_info.value.args == (DependencyKey(name="service", type=Service), EFFECT_ID_KEY)
 
     def test_raises_dependency_lifetime_error_when_application_dependency_depends_on_message(self) -> None:
         async def service(message_id: MessageId) -> AsyncGenerator[Service]:
             yield Service()
 
         with pytest.raises(DependencyLifetimeError):
-            EffectDependencyContainer(dependency_defs=[EffectDependencyDef(service)])
+            EffectDependencyContainer(dependency_defs=[EffectDependencyDef("service", service)])
 
     def test_validates_dependencies_not_used_by_effect_handlers(self) -> None:
         async def service(other: OtherService) -> AsyncGenerator[Service]:
@@ -640,7 +661,7 @@ class TestDependencyValidation:
 
         with pytest.raises(DependencyNotFoundError):
             EffectDependencyContainer(
-                dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT)],
+                dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT)],
             )
 
     def test_accepts_unused_dependency_on_effect_when_some_effect_type_matches(self) -> None:
@@ -648,7 +669,7 @@ class TestDependencyValidation:
             yield Service()
 
         EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT)],
             effect_types=[TestInternalEffect, TestExternalReadEffect],
         )
 
@@ -658,7 +679,7 @@ class TestDependencyValidation:
 
         with pytest.raises(DependencyNotFoundError):
             EffectDependencyContainer(
-                dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT)],
+                dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT)],
                 effect_types=[TestInternalEffect],
             )
 
@@ -691,9 +712,9 @@ class TestEffectHandlerResolution:
         await run_handler(
             handler=handler,
             dependency_defs=[
-                EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT),
-                EffectDependencyDef(other, lifetime=EffectDependencyLifetime.MESSAGE),
-                EffectDependencyDef(base, lifetime=EffectDependencyLifetime.MESSAGE),
+                EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT),
+                EffectDependencyDef("other", other, lifetime=EffectDependencyLifetime.MESSAGE),
+                EffectDependencyDef("base", base, lifetime=EffectDependencyLifetime.MESSAGE),
             ],
         )
 
@@ -709,7 +730,7 @@ class TestEffectHandlerResolution:
 
         events: MutableSequence[str] = []
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.MESSAGE)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.MESSAGE)],
         )
         prepared_handler = container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
         scopes = make_scopes(TestInternalEffect())
@@ -734,7 +755,7 @@ class TestEffectHandlerResolution:
 
         events: MutableSequence[str] = []
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.TRANSACTION)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.TRANSACTION)],
         )
         prepared_handler = container.prepare_effect_handler(TestDatabaseWriteEffect, handler, in_transaction=True)
         scopes = make_scopes(TestDatabaseWriteEffect())
@@ -754,7 +775,7 @@ class TestEffectHandlerResolution:
         async def handler(service: Service) -> None:
             pass
 
-        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef(make_service)])
+        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef("make_service", make_service)])
 
         prepared_handler = container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
 
@@ -773,7 +794,7 @@ class TestTransactionDependencies:
         transaction_contexts: MutableSequence[TransactionContext] = []
         await run_handler(
             handler=handler,
-            dependency_defs=[EffectDependencyDef(service, lifetime=EffectDependencyLifetime.TRANSACTION)],
+            dependency_defs=[EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.TRANSACTION)],
             effect=TestDatabaseWriteEffect(),
         )
 
@@ -789,8 +810,10 @@ class TestTransactionDependencies:
         result = await run_handler(
             handler=handler,
             dependency_defs=[
-                EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT),
-                EffectDependencyDef(make_other_service, lifetime=EffectDependencyLifetime.TRANSACTION),
+                EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT),
+                EffectDependencyDef(
+                    "make_other_service", make_other_service, lifetime=EffectDependencyLifetime.TRANSACTION
+                ),
             ],
             effect=TestDatabaseWriteEffect(),
         )
@@ -804,13 +827,15 @@ class TestTransactionDependencies:
             pass
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(make_service, lifetime=EffectDependencyLifetime.TRANSACTION)],
+            dependency_defs=[
+                EffectDependencyDef("make_service", make_service, lifetime=EffectDependencyLifetime.TRANSACTION)
+            ],
         )
 
         with pytest.raises(TransactionDependencyAccessError) as exc_info:
             container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
 
-        assert exc_info.value.args == (handler, DependencyKey(name="", type=Service))
+        assert exc_info.value.args == (handler, DependencyKey(name="make_service", type=Service))
 
     def test_raises_transaction_dependency_access_error_when_handler_outside_transaction_requires_transaction_context(
         self,
@@ -834,15 +859,20 @@ class TestTransactionDependencies:
 
         container = EffectDependencyContainer(
             dependency_defs=[
-                EffectDependencyDef(service, lifetime=EffectDependencyLifetime.EFFECT),
-                EffectDependencyDef(make_other_service, lifetime=EffectDependencyLifetime.TRANSACTION),
+                EffectDependencyDef("service", service, lifetime=EffectDependencyLifetime.EFFECT),
+                EffectDependencyDef(
+                    "make_other_service", make_other_service, lifetime=EffectDependencyLifetime.TRANSACTION
+                ),
             ],
         )
 
         with pytest.raises(TransactionDependencyAccessError) as exc_info:
             container.prepare_effect_handler(TestInternalEffect, handler, in_transaction=False)
 
-        assert exc_info.value.args == (DependencyKey(name="", type=Service), DependencyKey(name="", type=OtherService))
+        assert exc_info.value.args == (
+            DependencyKey(name="service", type=Service),
+            DependencyKey(name="make_other_service", type=OtherService),
+        )
 
 
 class TestApplicationLifecycle:
@@ -859,14 +889,17 @@ class TestApplicationLifecycle:
             yield OtherService()
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service), EffectDependencyDef(other_service)],
+            dependency_defs=[
+                EffectDependencyDef("service", service),
+                EffectDependencyDef("other_service", other_service),
+            ],
         )
 
         async with timeout(1):
             scope = await container.start()
 
-        assert DependencyKey(name="", type=Service) in scope.dependencies
-        assert DependencyKey(name="", type=OtherService) in scope.dependencies
+        assert DependencyKey(name="service", type=Service) in scope.dependencies
+        assert DependencyKey(name="other_service", type=OtherService) in scope.dependencies
 
     async def test_resolves_dependency_after_its_dependencies_and_closes_it_before_them(self) -> None:
         async def base() -> AsyncGenerator[Config]:
@@ -888,7 +921,11 @@ class TestApplicationLifecycle:
 
         events: MutableSequence[str] = []
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service), EffectDependencyDef(other), EffectDependencyDef(base)],
+            dependency_defs=[
+                EffectDependencyDef("service", service),
+                EffectDependencyDef("other", other),
+                EffectDependencyDef("base", base),
+            ],
         )
 
         scope = await container.start()
@@ -916,7 +953,10 @@ class TestApplicationLifecycle:
             await barrier.wait()
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service), EffectDependencyDef(other_service)],
+            dependency_defs=[
+                EffectDependencyDef("service", service),
+                EffectDependencyDef("other_service", other_service),
+            ],
         )
         scope = await container.start()
 
@@ -943,9 +983,9 @@ class TestApplicationLifecycle:
         error = ValueError("error")
         container = EffectDependencyContainer(
             dependency_defs=[
-                EffectDependencyDef(base),
-                EffectDependencyDef(service),
-                EffectDependencyDef(other_service),
+                EffectDependencyDef("base", base),
+                EffectDependencyDef("service", service),
+                EffectDependencyDef("other_service", other_service),
             ],
         )
 
@@ -965,7 +1005,7 @@ class TestApplicationLifecycle:
 
         errors: MutableSequence[Exception] = []
         error = ValueError("error")
-        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef(service)])
+        container = EffectDependencyContainer(dependency_defs=[EffectDependencyDef("service", service)])
         scope = await container.start()
 
         await container.stop(scope, error)
@@ -985,7 +1025,10 @@ class TestApplicationLifecycle:
             raise second_error
 
         container = EffectDependencyContainer(
-            dependency_defs=[EffectDependencyDef(service), EffectDependencyDef(other_service)],
+            dependency_defs=[
+                EffectDependencyDef("service", service),
+                EffectDependencyDef("other_service", other_service),
+            ],
         )
         scope = await container.start()
 
@@ -1036,7 +1079,7 @@ async def add_dependency(
     factory: DependencyFactory[Service],
     key: DependencyKey = EFFECT_KEY,
 ) -> None:
-    await scope.enter(key, EffectProvider.make(EffectDependencyDef(factory)).factory)
+    await scope.enter(key, EffectProvider.make(EffectDependencyDef("factory", factory)).factory)
 
 
 def make_recording_factory(events: MutableSequence[str], name: str) -> DependencyFactory[Service]:

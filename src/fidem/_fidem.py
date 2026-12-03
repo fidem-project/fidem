@@ -10,8 +10,7 @@ from fidem._decorators import (
     EffectMiddlewares,
     MessageMiddlewares,
     declared_definition,
-    effect_middleware_defs,
-    message_middleware_defs,
+    middleware_defs,
 )
 from fidem._discovery import discover
 from fidem._signals import StopSignals
@@ -66,11 +65,11 @@ class Fidem:
                 query_defs=collected.query_defs,
                 event_defs=tuple(collected.type_to_event_def.values()),
                 guard_defs=collected.guard_defs,
-                middleware_defs=message_middleware_defs(middlewares),
+                middleware_defs=middleware_defs(middlewares),
             ),
             effect_defs=collected.effect_defs,
             dependency_defs=collected.dependency_defs,
-            effect_middleware_defs=effect_middleware_defs(effect_middlewares),
+            effect_middleware_defs=middleware_defs(effect_middlewares),
         )
 
     async def __aenter__(self) -> Self:

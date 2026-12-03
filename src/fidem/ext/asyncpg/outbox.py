@@ -10,10 +10,12 @@ from asyncpg import Connection, Pool, Record
 from fidem._bundle import Bundle
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.effects import EffectId
-from fidem.core.environment import EffectDef, EffectMiddlewareDef, Environment
+from fidem.core.environment import EffectDef, EffectMiddleware, Environment
 from fidem.core.messages import Event, EventHandlerName, MessageId, MessageName, MessageVersion
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.outbox import (
+    OUTBOX_DISPATCHER_NAME,
     WRITE_OUTBOX_EFFECT_NAME,
     OutboxDelivery,
     OutboxDispatcher,
@@ -302,7 +304,7 @@ class AsyncpgOutbox(Bundle):
         options: OutboxDispatcherOptions = OutboxDispatcherOptions(),
         *,
         notify: bool = True,
-        middleware_defs: Sequence[EffectMiddlewareDef] | None = None,
+        middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] | None = None,
     ) -> None:
         """Middlewares replace the environment middlewares for the writes, `None` keeps them."""
         self._options: OutboxDispatcherOptions = options
@@ -315,7 +317,7 @@ class AsyncpgOutbox(Bundle):
             ),
         )
         self.dependency_defs: Final[Sequence[EffectDependencyDef[object]]] = (
-            EffectDependencyDef(self._dispatcher, lifetime=EffectDependencyLifetime.SERVICE),
+            EffectDependencyDef(OUTBOX_DISPATCHER_NAME, self._dispatcher, lifetime=EffectDependencyLifetime.SERVICE),
         )
         self.writer: Final[Bundle] = Bundle(*self.effect_defs)
         """Writes events without dispatching them."""

@@ -18,7 +18,8 @@ from fidem.core._ids import (
 from fidem.core.effects import Effectful, EffectId
 from fidem.core.guards import GuardDef
 from fidem.core.messages import MessageId, QueryEffect
-from fidem.core.operation_engine.definitions import MessageMiddlewareDef, MessageMiddlewareEffectful, Proceed
+from fidem.core.middlewares import MiddlewareDef
+from fidem.core.operation_engine.definitions import MessageMiddlewareEffectful, Proceed
 from tests.effects import TestExternalReadEffect, TestInternalEffect
 from tests.messages import TestCommand
 from tests.unit.operation_engine.helpers import (
@@ -72,11 +73,11 @@ def test_derives_message_id_from_key(key: str, message_id: str) -> None:
         ),
         pytest.param(
             MESSAGE_ID,
-            "guard:user:examples.User",
+            "guard:user",
             [
-                "14e7b8de-f4a8-5514-b7be-ceec2cd67a38",
-                "f8264719-62dc-5373-92a8-5cbc076e44bc",
-                "1f9f4f8c-504f-5229-9a41-fb95919278ec",
+                "bd3fad38-38c0-5101-89a8-f5cb9e3c5e6d",
+                "313f4f1f-d61b-5c33-a67e-99e3f216fb15",
+                "31b64723-8c08-5c72-902b-655b8d3cbf4d",
             ],
             id="guard",
         ),
@@ -115,13 +116,13 @@ def test_engine_names_streams_of_guards_middlewares_and_handler() -> None:
 
     engine = make_engine(
         handler=handle_service_with_three_effects,
-        guard_defs=[GuardDef(make_service)],
-        middleware_defs=[MessageMiddlewareDef("retry", retry)],
+        guard_defs=[GuardDef("make_service", make_service)],
+        middleware_defs=[MiddlewareDef("retry", retry)],
     )
 
     assert collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID)) == [
-        # The stream of the guard is named after the name and the qualified name of the type of its value.
-        "5fa0ebc3-d4b6-550d-b4af-08cef640de06",
+        # The stream of the guard is named after the guard.
+        "71026be0-2976-52bf-b60f-103f3ead4bb5",
         "6aa95979-ae9f-5997-988c-4a504f234e55",
         "8ecb7117-cd3f-531e-89e0-6ecefbcff29e",
         "46cedb4e-5de4-5a41-9b4b-429d77578529",

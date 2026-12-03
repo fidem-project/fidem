@@ -5,10 +5,11 @@ from unittest.mock import ANY
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef, GuardInputDef
 from fidem.core.messages import Event, Message, MessageId, StagedHandler
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     EventDef,
-    MessageMiddlewareDef,
+    MessageMiddleware,
     QueryDef,
     StagedCommandDef,
 )
@@ -44,8 +45,8 @@ def collect_effects(execution_plan: ExecutionPlan[Any]) -> Sequence[CallEffectHa
 def make_engine(
     handler: StagedHandler[Any, Any],
     guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
-    middleware_defs: Sequence[MessageMiddlewareDef] = (),
-    command_middleware_defs: Sequence[MessageMiddlewareDef] | None = None,
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
+    command_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None,
     command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]] = StagedCommandDef,
     event_defs: Collection[EventDef[Any]] = (),
     event_types: Collection[type[Event]] = (),
@@ -69,8 +70,8 @@ def make_engine(
 def make_query_engine(
     handler: StagedHandler[Any, Any],
     guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
-    middleware_defs: Sequence[MessageMiddlewareDef] = (),
-    query_middleware_defs: Sequence[MessageMiddlewareDef] | None = None,
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
+    query_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None,
 ) -> OperationEngineImpl:
     return OperationEngineImpl(
         query_defs=[

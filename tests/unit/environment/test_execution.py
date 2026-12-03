@@ -264,7 +264,7 @@ class TestGuards:
         environment = EnvironmentImpl(
             operation_engine=OperationEngineImpl(
                 command_defs=[StagedCommandDef("test", TestCommand, handler)],
-                guard_defs=[GuardDef(config)],
+                guard_defs=[GuardDef("config", config)],
             ),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handle_internal)],
         )

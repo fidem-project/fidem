@@ -59,12 +59,9 @@ def parse_message_id(message_id: MessageId) -> UUID:
         raise ValueError(f"Message id {message_id!r} is not a UUID") from None
 
 
-def guard_stream(name: str, value_type: object) -> str:
-    """The stream of the effects of the guard of the value with the name and the type."""
-    type_name = (
-        f"{value_type.__module__}.{value_type.__qualname__}" if isinstance(value_type, type) else repr(value_type)
-    )
-    return f"guard:{name}:{type_name}"
+def guard_stream(name: str) -> str:
+    """The stream of the effects of the guard with the name."""
+    return f"guard:{name}"
 
 
 def middleware_stream(name: str) -> str:

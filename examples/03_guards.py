@@ -46,7 +46,7 @@ USERS: MutableMapping[str, User] = {
 
 # ── Guard inputs ──────────────────────────────────────────
 # A guard input is matched by its class, so the token gets a class of its own.
-@guard_input
+@guard_input("access_token")
 @dataclass(frozen=True, slots=True)
 class AccessToken:
     raw: str = field(repr=False)

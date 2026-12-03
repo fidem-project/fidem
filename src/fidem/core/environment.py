@@ -21,6 +21,7 @@ from fidem.core.di.effects import (
 from fidem.core.effects import DatabaseEffect, Effect, EffectName, EffectVersion
 from fidem.core.errors import Error
 from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query
+from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.definitions import EventDef
 from fidem.core.operation_engine.instructions import (
     CallEffectHandlerInstruction,
@@ -37,7 +38,6 @@ __all__ = [
     "DuplicateEffectDefError",
     "EffectDef",
     "EffectMiddleware",
-    "EffectMiddlewareDef",
     "EffectNotDefinedError",
     "Environment",
     "EnvironmentAlreadyStartedError",
@@ -51,11 +51,6 @@ type EffectMiddleware = Callable[[EffectCall, CallNext], Awaitable[object]]
 
 
 @dataclass(frozen=True, slots=True)
-class EffectMiddlewareDef:
-    middleware: EffectMiddleware
-
-
-@dataclass(frozen=True, slots=True)
 class EffectDef[EffectT: Effect[Any]]:
     name: EffectName
     """A stable name for serialization and storage, unique among the effects of the environment."""
@@ -63,7 +58,7 @@ class EffectDef[EffectT: Effect[Any]]:
     handler: Callable[..., Awaitable[object]]
     version: EffectVersion = 1
     """The version of the serialized effect and its result, it changes when they change incompatibly."""
-    middleware_defs: Sequence[EffectMiddlewareDef] | None = None
+    middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] | None = None
     """Replace the environment middlewares, `None` keeps them."""
 
 
@@ -130,9 +125,10 @@ class EnvironmentImpl(Environment):
         operation_engine: OperationEngine,
         effect_defs: Collection[EffectDef[Any]] = (),
         dependency_defs: Collection[EffectDependencyDef[Any]] = (),
-        effect_middleware_defs: Sequence[EffectMiddlewareDef] = (),
+        effect_middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] = (),
     ) -> None:
         self._operation_engine: OperationEngine = operation_engine
+        check_middleware_defs(effect_middleware_defs)
         type_to_effect_def = self._make_type_to_effect_def(effect_defs)
         self._dependency_container: EffectDependencyContainer = EffectDependencyContainer(
             dependency_defs=dependency_defs,
@@ -158,9 +154,9 @@ class EnvironmentImpl(Environment):
     def _prepare_effect(
         self,
         effect_def: EffectDef[Any],
-        effect_middleware_defs: Sequence[EffectMiddlewareDef],
+        effect_middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]],
     ) -> _PreparedEffect:
-        middleware_defs = effect_middleware_defs if effect_def.middleware_defs is None else effect_def.middleware_defs
+        middleware_defs = select_middleware_defs(effect_def.middleware_defs, effect_middleware_defs)
         for middleware_def in middleware_defs:
             if not iscoroutinefunction(middleware_def.middleware):
                 raise UnsupportedFunctionError(middleware_def.middleware)

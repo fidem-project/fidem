@@ -16,12 +16,13 @@ from fidem.core.messages import (
     StagedEffectful,
     StagedHandler,
 )
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
     EventDef,
     ExecutionMode,
-    MessageMiddlewareDef,
+    MessageMiddleware,
     MessageMiddlewareEffectful,
     Proceed,
     StagedCommandDef,
@@ -145,7 +146,7 @@ def publish_undefined_event_atomically() -> AtomicEffectful[str, Event]:
 def make_publishing_engine(
     handler: StagedHandler[Any, Any] = handle_without_effects,
     guard_defs: Sequence[GuardDef[Any]] = (),
-    middleware_defs: Sequence[MessageMiddlewareDef] = (),
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
     command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]] = StagedCommandDef,
 ) -> OperationEngineImpl:
     """Makes the engine of a handler that may publish any event, so that only the place of an event forbids it."""
@@ -177,7 +178,7 @@ def plan_yielding_in_middleware(yielded: Event | WriteTransactionEffect[str, Eve
         yield from yielded  # pyright: ignore[reportReturnType] - checks what the middleware type forbids
         return (yield from Proceed())
 
-    return make_publishing_engine(middleware_defs=[MessageMiddlewareDef("test", middleware)]).handle(
+    return make_publishing_engine(middleware_defs=[MiddlewareDef("test", middleware)]).handle(
         TestCommand(),
         MESSAGE_ID,
     )
@@ -195,7 +196,7 @@ def plan_publishing_in_guard(event: Event) -> ExecutionPlan[Any]:
     def handler(service: Service) -> StagedEffectful[None, Event]:
         yield from ()
 
-    return make_publishing_engine(handler, guard_defs=[GuardDef(service)]).handle(TestCommand(), MESSAGE_ID)
+    return make_publishing_engine(handler, guard_defs=[GuardDef("service", service)]).handle(TestCommand(), MESSAGE_ID)
 
 
 def plan_publishing_in_reads_of_atomic_handler(event: Event) -> ExecutionPlan[Any]:
@@ -381,7 +382,7 @@ class TestEvents:
         event = TestEvent()
         engine = make_publishing_engine(
             handler=handler,
-            middleware_defs=[MessageMiddlewareDef("retry", retry_once)],
+            middleware_defs=[MiddlewareDef("retry", retry_once)],
         )
 
         effects = collect_effects(engine.handle(TestCommand(), MESSAGE_ID))
@@ -409,7 +410,7 @@ class TestEvents:
         outbox_effects: MutableSequence[WriteOutboxEffect] = []
         engine = make_publishing_engine(
             handler=handler,
-            middleware_defs=[MessageMiddlewareDef("retry", retry_once)],
+            middleware_defs=[MiddlewareDef("retry", retry_once)],
             command_def_type=command_def_type,
         )
 
@@ -663,11 +664,11 @@ class TestEventDefinition:
                         event_type=TestEvent,
                         handler_defs=[
                             StagedEventHandlerDef("ok", handler),
-                            StagedEventHandlerDef("test", handler, [MessageMiddlewareDef("test", middleware)]),
+                            StagedEventHandlerDef("test", handler, [MiddlewareDef("test", middleware)]),
                         ],
                     ),
                 ],
-                guard_defs=[GuardDef(service)],
+                guard_defs=[GuardDef("service", service)],
             )
 
         assert exc_info.value.args == (middleware, "other", OtherService)

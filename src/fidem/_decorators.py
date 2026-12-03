@@ -21,7 +21,7 @@ from fidem.core.di.core import (
 )
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.effects import Effect, EffectName, EffectVersion
-from fidem.core.environment import EffectDef, EffectMiddleware, EffectMiddlewareDef
+from fidem.core.environment import EffectDef, EffectMiddleware
 from fidem.core.guards import GuardDef, GuardInputDef
 from fidem.core.messages import (
     ATOMIC_WRITE_TYPES,
@@ -34,6 +34,7 @@ from fidem.core.messages import (
     Query,
     StagedEffectful,
 )
+from fidem.core.middlewares import MiddlewareDef, MiddlewareName
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
@@ -41,9 +42,7 @@ from fidem.core.operation_engine.definitions import (
     EventDef,
     ExecutionMode,
     MessageMiddleware,
-    MessageMiddlewareDef,
     MessageMiddlewareEffectful,
-    MiddlewareName,
     QueryDef,
     StagedCommandDef,
     StagedEventHandlerDef,
@@ -62,16 +61,14 @@ __all__ = [
     "effect",
     "effect_handler",
     "effect_middleware",
-    "effect_middleware_def",
-    "effect_middleware_defs",
     "event",
     "event_handler",
     "guard",
     "guard_input",
     "is_declared",
-    "message_middleware_def",
-    "message_middleware_defs",
     "middleware",
+    "middleware_def",
+    "middleware_defs",
     "query",
     "query_handler",
 ]
@@ -86,9 +83,9 @@ type CoreDefinition = (
     | EffectDependencyDef[Any]
 )
 """A definition of the core, `Fidem` accepts it as is."""
-type MessageMiddlewares = Sequence[MessageMiddleware | MessageMiddlewareDef]
+type MessageMiddlewares = Sequence[MessageMiddleware | MiddlewareDef[MessageMiddleware]]
 """Middlewares of messages in their order, a function is named after itself unless `@middleware` names it."""
-type EffectMiddlewares = Sequence[EffectMiddleware | EffectMiddlewareDef]
+type EffectMiddlewares = Sequence[EffectMiddleware | MiddlewareDef[EffectMiddleware]]
 """Middlewares of effects in their order."""
 
 
@@ -156,8 +153,10 @@ class _EventMark(_NameMark, _DefinitionMark):
 
 @dataclass(frozen=True, slots=True)
 class _GuardInputMark(_DefinitionMark):
+    name: DependencyName
+
     def resolve(self, declared: Any, /) -> GuardInputDef[Any]:
-        return GuardInputDef(declared)
+        return GuardInputDef(name=self.name, input_type=declared)
 
 
 def command[CommandT: type[Command[Any]]](
@@ -196,9 +195,13 @@ def effect[EffectT: type[Effect[Any]]](
     return lambda effect_type: _marked(effect_type, _NameMark(name=name, version=version))
 
 
-def guard_input[InputT: type[Any]](input_type: InputT) -> InputT:
-    """Declares the class of a value the caller passes into `handle` along with the message for the guards."""
-    return _marked(input_type, _GuardInputMark())
+def guard_input[InputT: type[Any]](name: DependencyName) -> Callable[[InputT], InputT]:
+    """Declares the class of a value the caller passes into `handle` along with the message for the guards.
+
+    The name addresses the input from outside the process, a guard parameter with the name chooses it among inputs and
+    guards of one type.
+    """
+    return lambda input_type: _marked(input_type, _GuardInputMark(name=name))
 
 
 def _required_name(function: Callable[..., object], named_type: type[Any]) -> _NameMark:
@@ -301,40 +304,38 @@ def _event_types(function: Callable[..., object], return_type: object, events: o
 # ── Marks of functions ────────────────────────────────────
 @dataclass(frozen=True, slots=True)
 class _MiddlewareMark(_Mark):
+    """The name of a message or an effect middleware."""
+
     name: MiddlewareName
 
 
-@dataclass(frozen=True, slots=True)
-class _EffectMiddlewareMark(_Mark):
-    pass
+def _function_name(function: Callable[..., object], name: str) -> str:
+    """An empty name declared by a decorator names the function after itself."""
+    return name or function.__name__
 
 
-def message_middleware_def(middleware: MessageMiddleware | MessageMiddlewareDef) -> MessageMiddlewareDef:
-    """Names a middleware function after itself unless `@middleware` names it."""
-    if isinstance(middleware, MessageMiddlewareDef):
+def middleware_def[MiddlewareT: Callable[..., object]](
+    middleware: MiddlewareT | MiddlewareDef[MiddlewareT],
+) -> MiddlewareDef[MiddlewareT]:
+    """Names a middleware function after itself unless its decorator names it."""
+    if isinstance(middleware, MiddlewareDef):
         return middleware
     mark = _mark_of(middleware)
-    name = mark.name if isinstance(mark, _MiddlewareMark) and mark.name else middleware.__name__
-    return MessageMiddlewareDef(name=name, middleware=middleware)
+    name = _function_name(middleware, mark.name if isinstance(mark, _MiddlewareMark) else "")
+    return MiddlewareDef(name=name, middleware=middleware)
 
 
-def message_middleware_defs(middlewares: MessageMiddlewares) -> Sequence[MessageMiddlewareDef]:
-    return tuple(message_middleware_def(middleware) for middleware in middlewares)
+def middleware_defs[MiddlewareT: Callable[..., object]](
+    middlewares: Sequence[MiddlewareT | MiddlewareDef[MiddlewareT]],
+) -> Sequence[MiddlewareDef[MiddlewareT]]:
+    return tuple(middleware_def(middleware) for middleware in middlewares)
 
 
-def _optional_message_middleware_defs(
-    middlewares: MessageMiddlewares | None,
-) -> Sequence[MessageMiddlewareDef] | None:
+def _optional_middleware_defs[MiddlewareT: Callable[..., object]](
+    middlewares: Sequence[MiddlewareT | MiddlewareDef[MiddlewareT]] | None,
+) -> Sequence[MiddlewareDef[MiddlewareT]] | None:
     """`None` keeps the middlewares of `Fidem`."""
-    return None if middlewares is None else message_middleware_defs(middlewares)
-
-
-def effect_middleware_def(middleware: EffectMiddleware | EffectMiddlewareDef) -> EffectMiddlewareDef:
-    return middleware if isinstance(middleware, EffectMiddlewareDef) else EffectMiddlewareDef(middleware)
-
-
-def effect_middleware_defs(middlewares: EffectMiddlewares) -> Sequence[EffectMiddlewareDef]:
-    return tuple(effect_middleware_def(middleware) for middleware in middlewares)
+    return None if middlewares is None else middleware_defs(middlewares)
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,7 +353,7 @@ class _CommandHandlerMark(_DefinitionMark):
             message_type=command_type,
             handler=as_effectful(function),
             version=declared.version,
-            middleware_defs=_optional_message_middleware_defs(self.middlewares),
+            middleware_defs=_optional_middleware_defs(self.middlewares),
             execution_mode=self.mode,
             event_types=signature.event_types,
         )
@@ -370,7 +371,7 @@ class _QueryHandlerMark(_DefinitionMark):
             message_type=query_type,
             handler=as_effectful(function),
             version=declared.version,
-            middleware_defs=_optional_message_middleware_defs(self.middlewares),
+            middleware_defs=_optional_middleware_defs(self.middlewares),
         )
 
 
@@ -385,9 +386,9 @@ class _EventHandlerMark(_DefinitionMark):
         signature = _handler_signature(function)
         definition_type = AtomicEventHandlerDef if signature.atomic else StagedEventHandlerDef
         handler_def = definition_type(
-            name=self.name or function.__name__,
+            name=_function_name(function, self.name),
             handler=as_effectful(function),
-            middleware_defs=_optional_message_middleware_defs(self.middlewares),
+            middleware_defs=_optional_middleware_defs(self.middlewares),
             execution_mode=self.mode,
             event_types=signature.event_types,
         )
@@ -407,7 +408,7 @@ class _GuardMark(_DefinitionMark):
     type: object
 
     def resolve(self, function: Any, /) -> GuardDef[Any]:
-        return GuardDef(guard=as_effectful(function), name=self.name, type=self.type)
+        return GuardDef(name=_function_name(function, self.name), guard=as_effectful(function), type=self.type)
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,7 +423,7 @@ class _EffectHandlerMark(_DefinitionMark):
             effect_type=effect_type,
             handler=function,
             version=declared.version,
-            middleware_defs=None if self.middlewares is None else effect_middleware_defs(self.middlewares),
+            middleware_defs=_optional_middleware_defs(self.middlewares),
         )
 
 
@@ -434,9 +435,9 @@ class _DependencyMark(_DefinitionMark):
 
     def resolve(self, function: Any, /) -> EffectDependencyDef[Any]:
         return EffectDependencyDef(
+            name=_function_name(function, self.name),
             factory=as_factory(function),
             lifetime=self.lifetime,
-            name=self.name,
             type=self.type,
         )
 
@@ -528,7 +529,8 @@ def guard[FunctionT: _Handler](
 ) -> FunctionT | Callable[[FunctionT], FunctionT]:
     """Declares a guard, the handlers and the middlewares that take its value run only after it.
 
-    A plain function checks without effects. The type of the value the guard returns is used when `type` is not set.
+    A plain function checks without effects. The guard is named after the function unless `name` is set, and the type
+    of the value the guard returns is used when `type` is not set.
     """
     return _decorate(function, _GuardMark(name=name, type=type))
 
@@ -580,7 +582,8 @@ def dependency[FunctionT: _Factory](
     """Declares the factory of a dependency of effect handlers, a service has the `SERVICE` lifetime.
 
     An async generator yields the dependency and closes it after, an async function returns a dependency that needs
-    no closing. The type the factory yields or returns is used when `type` is not set.
+    no closing. The dependency is named after the function unless `name` is set, and the type the factory yields or
+    returns is used when `type` is not set.
     """
     return _decorate(function, _DependencyMark(lifetime=lifetime, name=name, type=type))
 
@@ -606,9 +609,21 @@ def middleware[FunctionT: _Middleware](
     return _decorate(function, _MiddlewareMark(name=name))
 
 
-def effect_middleware[FunctionT: EffectMiddleware](function: FunctionT) -> FunctionT:
-    """Declares a middleware of effects, a plain function works as one too."""
-    return _marked(function, _EffectMiddlewareMark())
+@overload
+def effect_middleware[FunctionT: EffectMiddleware](function: FunctionT, /) -> FunctionT: ...
+@overload
+def effect_middleware[FunctionT: EffectMiddleware](
+    *,
+    name: MiddlewareName = "",
+) -> Callable[[FunctionT], FunctionT]: ...
+def effect_middleware[FunctionT: EffectMiddleware](
+    function: FunctionT | None = None,
+    /,
+    *,
+    name: MiddlewareName = "",
+) -> FunctionT | Callable[[FunctionT], FunctionT]:
+    """Declares a middleware of effects with a name, a plain function works as one too and is named after itself."""
+    return _decorate(function, _MiddlewareMark(name=name))
 
 
 def _decorate[FunctionT: Callable[..., object]](

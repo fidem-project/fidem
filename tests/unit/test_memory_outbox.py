@@ -7,8 +7,9 @@ from typing import Any, Final
 import pytest
 
 from fidem.core.effects import InternalEffect
-from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EnvironmentImpl
+from fidem.core.environment import CallNext, EffectDef, EffectMiddleware, EnvironmentImpl
 from fidem.core.messages import Event, MessageId, StagedEffectful
+from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import EventDef, StagedCommandDef, StagedEventHandlerDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import EffectCall
@@ -92,7 +93,7 @@ def make_environment(
     deliveries: Deliveries,
     command_handler: Callable[[], StagedEffectful[str, Created]],
     created_handlers: Sequence[Callable[..., StagedEffectful[None, Any]]] = (handle_created,),
-    effect_middleware_defs: Collection[EffectMiddlewareDef] = (),
+    effect_middleware_defs: Collection[MiddlewareDef[EffectMiddleware]] = (),
 ) -> EnvironmentImpl:
     return EnvironmentImpl(
         operation_engine=OperationEngineImpl(
@@ -301,7 +302,7 @@ class TestMemoryOutbox:
             outbox=outbox,
             deliveries=deliveries,
             command_handler=publish(["a"]),
-            effect_middleware_defs=[EffectMiddlewareDef(fail_after_outbox)],
+            effect_middleware_defs=[MiddlewareDef("fail_after_outbox", fail_after_outbox)],
         )
 
         async with environment:
@@ -323,7 +324,7 @@ class TestMemoryOutbox:
             outbox=outbox,
             deliveries=deliveries,
             command_handler=publish(["a"]),
-            effect_middleware_defs=[EffectMiddlewareDef(fail_outbox)],
+            effect_middleware_defs=[MiddlewareDef("fail_outbox", fail_outbox)],
         )
 
         async with environment:

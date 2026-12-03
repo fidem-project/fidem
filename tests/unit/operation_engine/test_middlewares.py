@@ -7,15 +7,16 @@ from fidem.core.di.core import DependencyNotFoundError, UnsupportedFunctionError
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef
 from fidem.core.messages import MessageId, QueryEffect
+from fidem.core.middlewares import DuplicateMiddlewareDefError, MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
-    MessageMiddlewareDef,
+    MessageMiddleware,
     MessageMiddlewareEffectful,
     Proceed,
     StagedCommandDef,
 )
 from fidem.core.operation_engine.engine import OperationEngineImpl
-from fidem.core.operation_engine.errors import DuplicateMessageMiddlewareDefError, UnsupportedEffectError
+from fidem.core.operation_engine.errors import UnsupportedEffectError
 from fidem.core.testing import YieldStep, assert_generator
 from fidem.core.transactions import WriteTransaction, WriteTransactionEffectful
 from tests.effects import TestControlEffect, TestExternalWriteEffect, TestInternalEffect
@@ -63,8 +64,8 @@ class TestMessageMiddlewares:
         message = TestCommand()
         engine = make_engine(
             handler=handler,
-            guard_defs=[GuardDef(service)],
-            middleware_defs=[MessageMiddlewareDef("test", middleware)],
+            guard_defs=[GuardDef("service", service)],
+            middleware_defs=[MiddlewareDef("test", middleware)],
         )
 
         assert run(engine.handle(message, MESSAGE_ID)) == f"{MESSAGE_ID} True Service command_result"
@@ -81,7 +82,7 @@ class TestMessageMiddlewares:
 
         effect = TestExternalWriteEffect()
         command = TestCommand()
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
 
         assert_generator(
             generator=engine.handle(command, MESSAGE_ID),
@@ -115,8 +116,8 @@ class TestMessageMiddlewares:
         events: MutableSequence[str] = []
         engine = make_engine(
             handler=handler,
-            guard_defs=[GuardDef(service)],
-            middleware_defs=[MessageMiddlewareDef("outer", outer), MessageMiddlewareDef("inner", inner)],
+            guard_defs=[GuardDef("service", service)],
+            middleware_defs=[MiddlewareDef("outer", outer), MiddlewareDef("inner", inner)],
         )
 
         assert run(engine.handle(TestCommand(), MESSAGE_ID)) == "command_result"
@@ -134,7 +135,7 @@ class TestMessageMiddlewares:
             return "command_result"
 
         is_handler_called = False
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
 
         assert run(engine.handle(TestCommand(), MESSAGE_ID)) == "cached_result"
         assert not is_handler_called
@@ -156,8 +157,8 @@ class TestMessageMiddlewares:
         events: MutableSequence[str] = []
         engine = make_engine(
             handler=handler,
-            guard_defs=[GuardDef(service)],
-            middleware_defs=[MessageMiddlewareDef("test", middleware)],
+            guard_defs=[GuardDef("service", service)],
+            middleware_defs=[MiddlewareDef("test", middleware)],
         )
 
         effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
@@ -171,7 +172,7 @@ class TestMessageMiddlewares:
         )
         engine = make_engine(
             handler=handle_with_three_effects,
-            middleware_defs=[MessageMiddlewareDef("test", proceed_with_three_effects)],
+            middleware_defs=[MiddlewareDef("test", proceed_with_three_effects)],
         )
 
         effect_ids = collect_effect_ids(engine.handle(TestCommand(), MESSAGE_ID))
@@ -183,8 +184,8 @@ class TestMessageMiddlewares:
         engine = make_engine(
             handler=handle_with_three_effects,
             middleware_defs=[
-                MessageMiddlewareDef("first", proceed_with_three_effects),
-                MessageMiddlewareDef("second", proceed_with_three_effects),
+                MiddlewareDef("first", proceed_with_three_effects),
+                MiddlewareDef("second", proceed_with_three_effects),
             ],
         )
 
@@ -204,7 +205,7 @@ class TestMessageMiddlewares:
             yield from TestInternalEffect()
             return "unreachable"
 
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
         execution_plan.send(None)
 
@@ -230,7 +231,7 @@ class TestMessageMiddlewares:
 
         effect = TestControlEffect()
         is_middleware_closed = False
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
             engine.handle(TestCommand(), MESSAGE_ID).send(None)
@@ -251,7 +252,7 @@ class TestMessageMiddlewares:
             return "unreachable"
 
         effect = TestControlEffect()
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
         execution_plan.send(None)
 
@@ -268,7 +269,7 @@ class TestMessageMiddlewares:
         def middleware() -> MessageMiddlewareEffectful[object]:
             return (yield from proceed_in_transaction())
 
-        engine = make_engine(handle_without_effects, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handle_without_effects, middleware_defs=[MiddlewareDef("test", middleware)])
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
             run_plan(engine.handle(TestCommand(), MESSAGE_ID))
@@ -281,7 +282,7 @@ class TestMessageMiddlewares:
             return "unreachable"
 
         effect = TestControlEffect()
-        engine = make_engine(handle_with_three_effects, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handle_with_three_effects, middleware_defs=[MiddlewareDef("test", middleware)])
 
         with pytest.raises(UnsupportedEffectError) as exc_info:
             engine.handle(TestCommand(), MESSAGE_ID).send(None)
@@ -303,7 +304,7 @@ class TestMessageMiddlewares:
             return "command_result"
 
         events: MutableSequence[str] = []
-        engine = make_engine(handler, middleware_defs=[MessageMiddlewareDef("test", middleware)])
+        engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
         execution_plan.send(None)
 
@@ -320,7 +321,7 @@ class TestMessageMiddlewares:
     )
     def test_uses_engine_middlewares_unless_command_def_replaces_them(
         self,
-        command_middleware_defs: Sequence[MessageMiddlewareDef] | None,
+        command_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None,
         expected_result: str,
     ) -> None:
         def engine_middleware() -> MessageMiddlewareEffectful[str]:
@@ -328,21 +329,21 @@ class TestMessageMiddlewares:
 
         engine = make_engine(
             handler=handle_without_effects,
-            middleware_defs=[MessageMiddlewareDef("engine", engine_middleware)],
+            middleware_defs=[MiddlewareDef("engine", engine_middleware)],
             command_middleware_defs=command_middleware_defs,
         )
 
         assert run(engine.handle(TestCommand(), MESSAGE_ID)) == expected_result
 
     @pytest.mark.parametrize("is_command_list", [False, True])
-    def test_raises_duplicate_message_middleware_def_error_when_middlewares_have_same_name(
+    def test_raises_duplicate_middleware_def_error_when_middlewares_have_same_name(
         self,
         is_command_list: bool,
     ) -> None:
-        middleware_defs = [MessageMiddlewareDef("test", proceed), MessageMiddlewareDef("test", proceed)]
-        all_middleware_defs = [*middleware_defs, MessageMiddlewareDef("other", proceed)]
+        middleware_defs = [MiddlewareDef("test", proceed), MiddlewareDef("test", proceed)]
+        all_middleware_defs = [*middleware_defs, MiddlewareDef("other", proceed)]
 
-        with pytest.raises(DuplicateMessageMiddlewareDefError) as exc_info:
+        with pytest.raises(DuplicateMiddlewareDefError) as exc_info:
             make_engine(
                 handler=handle_without_effects,
                 middleware_defs=() if is_command_list else all_middleware_defs,
@@ -358,7 +359,7 @@ class TestMessageMiddlewares:
         with pytest.raises(UnsupportedFunctionError) as exc_info:
             make_engine(
                 handler=handle_without_effects,
-                middleware_defs=[MessageMiddlewareDef("test", middleware)],  # pyright: ignore[reportArgumentType] - checks a wrong middleware
+                middleware_defs=[MiddlewareDef("test", middleware)],  # pyright: ignore[reportArgumentType] - checks a wrong middleware
             )
 
         assert exc_info.value.args == (middleware,)
@@ -374,7 +375,7 @@ class TestMessageMiddlewares:
         with pytest.raises(DependencyNotFoundError) as exc_info:
             OperationEngineImpl(
                 command_defs=[command_def_type("test", TestCommand, handle_without_effects)],  # pyright: ignore[reportArgumentType] - the handler is only checked, not run
-                middleware_defs=[MessageMiddlewareDef("test", middleware)],
+                middleware_defs=[MiddlewareDef("test", middleware)],
             )
 
         assert exc_info.value.args == (middleware, "service", Service)

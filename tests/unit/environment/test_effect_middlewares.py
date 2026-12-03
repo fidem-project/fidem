@@ -8,9 +8,16 @@ from fidem.core._ids import message_id_from_key
 from fidem.core.di.core import UnsupportedFunctionError
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime, ScopeClosedError
 from fidem.core.effects import Effect, Effectful
-from fidem.core.environment import CallNext, EffectDef, EffectMiddlewareDef, EffectNotDefinedError, EnvironmentImpl
+from fidem.core.environment import (
+    CallNext,
+    EffectDef,
+    EffectMiddleware,
+    EffectNotDefinedError,
+    EnvironmentImpl,
+)
 from fidem.core.guards import GuardDef
 from fidem.core.messages import MessageId, QueryEffect, StagedEffectful
+from fidem.core.middlewares import DuplicateMiddlewareDefError, MiddlewareDef
 from fidem.core.operation_engine.definitions import StagedCommandDef
 from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.instructions import CallEffectHandlerInstruction, EffectCall, ExecutionPlan
@@ -52,7 +59,7 @@ class TestEffectMiddlewares:
         instruction = make_instruction()
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             instruction=instruction,
         )
 
@@ -113,8 +120,8 @@ class TestEffectMiddlewares:
 
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -143,13 +150,15 @@ class TestEffectMiddlewares:
         events: MutableSequence[str] = []
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="message_resource",
                     factory=message_resource,
                     lifetime=EffectDependencyLifetime.MESSAGE,
                 ),
                 EffectDependencyDef(
+                    name="effect_resource",
                     factory=effect_resource,
                     lifetime=EffectDependencyLifetime.EFFECT,
                 ),
@@ -180,8 +189,8 @@ class TestEffectMiddlewares:
 
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(self._catch_value_error)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            effect_middleware_defs=[MiddlewareDef("catch_value_error", self._catch_value_error)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -199,8 +208,8 @@ class TestEffectMiddlewares:
 
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(self._catch_value_error)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.EFFECT)],
+            effect_middleware_defs=[MiddlewareDef("catch_value_error", self._catch_value_error)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.EFFECT)],
         )
 
         async with environment:
@@ -225,7 +234,7 @@ class TestEffectMiddlewares:
         environment = EnvironmentImpl(
             operation_engine=make_operation_engine_mock(execution_plan),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handler)],
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
         )
 
         async with environment:
@@ -269,10 +278,10 @@ class TestEffectMiddlewares:
         environment = EnvironmentImpl(
             operation_engine=OperationEngineImpl(
                 command_defs=[StagedCommandDef("test", TestCommand, handler)],
-                guard_defs=[GuardDef(config)],
+                guard_defs=[GuardDef("config", config)],
             ),
             effect_defs=[EffectDef("test_internal", TestInternalEffect, handle_internal)],
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
         )
 
         async with environment:
@@ -296,8 +305,8 @@ class TestEffectMiddlewares:
         barrier = Barrier(2)
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
-            dependency_defs=[EffectDependencyDef(resource, lifetime=EffectDependencyLifetime.MESSAGE)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
+            dependency_defs=[EffectDependencyDef("resource", resource, lifetime=EffectDependencyLifetime.MESSAGE)],
         )
 
         async with environment:
@@ -326,9 +335,10 @@ class TestEffectMiddlewares:
         resources: MutableSequence[Resource] = []
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="resource",
                     factory=resource,
                     lifetime=EffectDependencyLifetime.MESSAGE,
                 )
@@ -362,9 +372,10 @@ class TestEffectMiddlewares:
         events: MutableSequence[str] = []
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="resource",
                     factory=resource,
                     lifetime=EffectDependencyLifetime.MESSAGE,
                 )
@@ -397,9 +408,10 @@ class TestEffectMiddlewares:
         events: MutableSequence[str] = []
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="resource",
                     factory=resource,
                     lifetime=EffectDependencyLifetime.MESSAGE,
                 )
@@ -437,9 +449,10 @@ class TestEffectMiddlewares:
         message_finished = Event()
         environment = self._make_environment(
             handler=handler,
-            effect_middleware_defs=[EffectMiddlewareDef(middleware)],
+            effect_middleware_defs=[MiddlewareDef("middleware", middleware)],
             dependency_defs=[
                 EffectDependencyDef(
+                    name="resource",
                     factory=resource,
                     lifetime=EffectDependencyLifetime.MESSAGE,
                 )
@@ -462,15 +475,41 @@ class TestEffectMiddlewares:
             pass
 
         with pytest.raises(UnsupportedFunctionError) as exc_info:
-            self._make_environment(handler=handler, effect_middleware_defs=[EffectMiddlewareDef(middleware)])
+            self._make_environment(handler=handler, effect_middleware_defs=[MiddlewareDef("middleware", middleware)])
 
         assert exc_info.value.args == (middleware,)
+
+    def test_raises_duplicate_middleware_def_error_when_middlewares_of_environment_have_same_name(
+        self,
+    ) -> None:
+        async def handler() -> None:
+            pass
+
+        events: MutableSequence[str] = []
+        middleware_defs = [self._make_middleware_def("log", events), self._make_middleware_def("log", events)]
+
+        with pytest.raises(DuplicateMiddlewareDefError) as exc_info:
+            self._make_environment(handler=handler, effect_middleware_defs=middleware_defs)
+
+        assert exc_info.value.args == (middleware_defs,)
+
+    def test_raises_duplicate_middleware_def_error_when_middlewares_of_handler_have_same_name(self) -> None:
+        async def handler() -> None:
+            pass
+
+        events: MutableSequence[str] = []
+        middleware_defs = [self._make_middleware_def("log", events), self._make_middleware_def("log", events)]
+
+        with pytest.raises(DuplicateMiddlewareDefError) as exc_info:
+            self._make_environment(handler=handler, middleware_defs=middleware_defs)
+
+        assert exc_info.value.args == (middleware_defs,)
 
     def _make_environment(
         self,
         handler: Callable[..., Any],
-        effect_middleware_defs: Sequence[EffectMiddlewareDef] = (),
-        middleware_defs: Sequence[EffectMiddlewareDef] | None = None,
+        effect_middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] = (),
+        middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] | None = None,
         dependency_defs: Collection[EffectDependencyDef[Any]] = (),
         instruction: CallEffectHandlerInstruction[Any] | None = None,
     ) -> EnvironmentImpl:
@@ -486,14 +525,14 @@ class TestEffectMiddlewares:
             effect_middleware_defs=effect_middleware_defs,
         )
 
-    def _make_middleware_def(self, name: str, events: MutableSequence[str]) -> EffectMiddlewareDef:
+    def _make_middleware_def(self, name: str, events: MutableSequence[str]) -> MiddlewareDef[EffectMiddleware]:
         async def middleware(effect_call: EffectCall, call_next: CallNext) -> object:
             events.append(f"{name} before")
             result = await call_next()
             events.append(f"{name} after")
             return result
 
-        return EffectMiddlewareDef(middleware)
+        return MiddlewareDef(name, middleware)
 
     @staticmethod
     async def _catch_value_error(effect_call: EffectCall, call_next: CallNext) -> object:

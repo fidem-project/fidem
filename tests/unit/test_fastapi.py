@@ -25,7 +25,7 @@ from fidem.core._ids import message_id_from_key
 from fidem.ext.fastapi import Handle, handle_dependency, lifespan
 
 
-@guard_input
+@guard_input("token")
 @dataclass(frozen=True, slots=True)
 class Token:
     raw: str | None
