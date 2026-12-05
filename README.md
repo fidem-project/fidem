@@ -24,7 +24,7 @@ fidem — Python-фреймворк для бизнес-логики. Его ц�
 Нужен Python 3.13 или новее. Драйвер PostgreSQL, сериализатор и интеграция с FastAPI ставятся как extras:
 
 ```shell
-uv add "fidem[asyncpg,pydantic] @ git+https://github.com/fidem-project/fidem"
+uv add "fidem[asyncpg,pydantic]"
 ```
 
 ## Пример

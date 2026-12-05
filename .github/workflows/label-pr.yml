@@ -1,0 +1,54 @@
+name: Label PR
+
+# Labels sort PRs into sections of the generated release notes, see .github/release.yml.
+# pull_request_target gives a write token for PRs from forks too. It is safe here because the job does not check out
+# the PR code and reads the title only through an environment variable.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  issues: write # create the breaking label
+  pull-requests: write
+
+jobs:
+  label:
+    name: Label by title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Label the PR by its Conventional Commits title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^([a-z]+)(\([^)]*\))?(!)?: '
+          if [[ ! "$PR_TITLE" =~ $pattern ]]; then
+            echo "::warning::The title is not a Conventional Commits header, labels are left as is"
+            exit 0
+          fi
+          declare -A type_labels=([feat]=enhancement [fix]=bug [docs]=documentation)
+          wanted=" ${type_labels[${BASH_REMATCH[1]}]:-} "
+          if [ -n "${BASH_REMATCH[3]}" ]; then
+            wanted+=" breaking "
+          fi
+
+          # The title is the source of truth, so a label of another type is removed after the title changes.
+          add=()
+          remove=()
+          for label in breaking enhancement bug documentation; do
+            if [[ "$wanted" == *" $label "* ]]; then
+              add+=("$label")
+            else
+              remove+=("$label")
+            fi
+          done
+          args=(--remove-label "$(IFS=,; echo "${remove[*]}")")
+          if [ ${#add[@]} -gt 0 ]; then
+            args+=(--add-label "$(IFS=,; echo "${add[*]}")")
+          fi
+
+          gh label create breaking --color B60205 --description "Breaking change" --force
+          gh pr edit "$PR_NUMBER" "${args[@]}"
