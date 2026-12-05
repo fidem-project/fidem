@@ -31,10 +31,10 @@ requires-python = ">=3.13"
 dependencies = []
 
 [project.urls]
-Repository = "https://github.com/maximsakhno/fidem"
-Homepage = "https://github.com/maximsakhno/fidem"
-Issues = "https://github.com/maximsakhno/fidem/issues"
-Documentation = "https://github.com/maximsakhno/fidem#readme"
+Repository = "https://github.com/fidem-project/fidem"
+Homepage = "https://github.com/fidem-project/fidem"
+Issues = "https://github.com/fidem-project/fidem/issues"
+Documentation = "https://github.com/fidem-project/fidem#readme"
 
 [project.optional-dependencies]
 asyncpg = [

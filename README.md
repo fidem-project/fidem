@@ -4,8 +4,8 @@
 >
 > — Рок-н-рольщик
 
-[![CI](https://github.com/maximsakhno/fidem/actions/workflows/ci.yml/badge.svg)](https://github.com/maximsakhno/fidem/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/maximsakhno/fidem/graph/badge.svg)](https://codecov.io/gh/maximsakhno/fidem)
+[![CI](https://github.com/fidem-project/fidem/actions/workflows/ci.yml/badge.svg)](https://github.com/fidem-project/fidem/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/fidem-project/fidem/graph/badge.svg)](https://codecov.io/gh/fidem-project/fidem)
 
 fidem — Python-фреймворк для бизнес-логики. Его цель — дать из коробки то, что обычно пишут вручную в каждом обработчике: outbox, ретраи, идемпотентность, восстановление после падения процесса, логи, метрики и трассировку.
 
@@ -24,7 +24,7 @@ fidem — Python-фреймворк для бизнес-логики. Его ц�
 Нужен Python 3.13 или новее. Драйвер PostgreSQL, сериализатор и интеграция с FastAPI ставятся как extras:
 
 ```shell
-uv add "fidem[asyncpg,pydantic] @ git+https://github.com/maximsakhno/fidem"
+uv add "fidem[asyncpg,pydantic] @ git+https://github.com/fidem-project/fidem"
 ```
 
 ## Пример
