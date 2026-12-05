@@ -1,9 +1,8 @@
 name: Publish
 
 on:
-  push:
-    tags:
-      - v*
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -27,11 +26,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
 
-      - name: Check that the tag matches the project version
+      # pyproject.toml keeps a placeholder, the release tag is the only place where the version is written.
+      # uv normalizes the version, for example drops the v prefix, so the tag must equal the normalized version.
+      - name: Set the project version from the release tag
         run: |
-          expected_tag="v$(uv version --short)"
-          if [ "$GITHUB_REF_NAME" != "$expected_tag" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the project version, expected $expected_tag"
+          uv version --frozen "$GITHUB_REF_NAME"
+          version="$(uv version --short)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a normalized version, expected $version"
             exit 1
           fi
 

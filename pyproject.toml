@@ -1,6 +1,6 @@
 [project]
 name = "fidem"
-version = "0.1.0"
+version = "0.0.0" # set from the release tag in .github/workflows/publish.yml
 description = "Fidem is a framework for building consistent, fault‑tolerant applications. Replace chaos with order—explicit contracts, durable execution, and complete observability out of the box."
 readme = "README.md"
 license = { file = "LICENSE" }
