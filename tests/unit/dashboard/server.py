@@ -3,13 +3,23 @@ from collections.abc import MutableSet, Sequence
 from http import HTTPStatus
 from json import dumps, loads
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Subprotocol
 
-from fidem.ext.dashboard.protocol import GET_MANIFEST, INVALID_PARAMS, SUBPROTOCOL, HelloParams, Manifest
+from fidem.ext.dashboard.protocol import (
+    GET_MANIFEST,
+    INVALID_PARAMS,
+    METRICS,
+    SUBPROTOCOL,
+    HelloParams,
+    Manifest,
+    Metrics,
+)
+
+type HelloAnswer = Literal["result", "error", "none"]
 
 TOKEN = "secret"
 WAIT = 5
@@ -23,25 +33,28 @@ async def next_item[ItemT](queue: Queue[ItemT]) -> ItemT:
 
 
 class FakeDashboard:
-    """The server of the dashboard for the tests of the agent: it records hellos and asks for unknown manifests.
+    """The server of the dashboard for the tests of the agent: it records hellos and metrics and asks for unknown
+    manifests.
 
     It accepts only `TOKEN` and selects `subprotocol` when the agent offers it, otherwise it completes the handshake
-    without a subprotocol, as a server of another version of the protocol. `reject_hello` answers hello with an error.
+    without a subprotocol, as a server of another version of the protocol. `hello_answer` is the answer to hello: a result, an error
+    or none at all.
     """
 
     def __init__(
         self,
         *,
         subprotocol: str = SUBPROTOCOL,
-        reject_hello: bool = False,
+        hello_answer: HelloAnswer = "result",
     ) -> None:
         self._subprotocol: Subprotocol = Subprotocol(subprotocol)
         self.known_hashes: MutableSet[str] = set()
-        self._reject_hello: bool = reject_hello
+        self._hello_answer: HelloAnswer = hello_answer
         self.handshakes: Queue[int] = Queue()
         """The statuses of the handshakes."""
         self.hellos: Queue[HelloParams] = Queue()
         self.manifests: Queue[Manifest] = Queue()
+        self.metrics: Queue[Metrics] = Queue()
         self.closes: Queue[int | None] = Queue()
         """The close codes the agents sent."""
         self._replies: Queue[Any] = Queue()
@@ -103,7 +116,11 @@ class FakeDashboard:
             if connection.subprotocol is not None:
                 await self._greet(connection)
             async for data in connection:
-                self._replies.put_nowait(loads(data))
+                message = loads(data)
+                if message.get("method") == METRICS:
+                    self.metrics.put_nowait(message["params"])
+                else:
+                    self._replies.put_nowait(message)
         finally:
             self._connections.discard(connection)
             self.closes.put_nowait(connection.close_code)
@@ -111,7 +128,7 @@ class FakeDashboard:
     async def _greet(self, connection: ServerConnection) -> None:
         hello = loads(await connection.recv())
         params: HelloParams = hello["params"]
-        if self._reject_hello:
+        if self._hello_answer == "error":
             await connection.send(
                 dumps({"jsonrpc": "2.0", "id": hello["id"], "error": {"code": INVALID_PARAMS, "message": "No"}})
             )
@@ -121,5 +138,6 @@ class FakeDashboard:
             response: dict[str, Any] = loads(await connection.recv())
             self.manifests.put_nowait(response["result"])
             self.known_hashes.add(params["manifest_hash"])
-        await connection.send(dumps({"jsonrpc": "2.0", "id": hello["id"], "result": None}))
+        if self._hello_answer == "result":
+            await connection.send(dumps({"jsonrpc": "2.0", "id": hello["id"], "result": None}))
         self.hellos.put_nowait(params)

@@ -5,7 +5,8 @@ does not speak this major version completes the handshake without a subprotocol,
 again until the process restarts.
 
 Right after the connection the agent sends `hello`. When the server has no manifest with the hash from `hello`,
-it calls `get_manifest` before it answers `hello`.
+it calls `get_manifest` before it answers `hello`. After the answer to `hello` the agent sends the notification
+`metrics` every second while the connection lives.
 
 The module needs only the standard library, so the server imports it without `websockets`.
 """
@@ -19,6 +20,7 @@ __all__ = [
     "INVALID_PARAMS",
     "INVALID_REQUEST",
     "METHOD_NOT_FOUND",
+    "METRICS",
     "PARSE_ERROR",
     "PROTOCOL_VERSION",
     "SUBPROTOCOL",
@@ -40,7 +42,11 @@ __all__ = [
     "Lifetime",
     "Manifest",
     "MessageFields",
+    "Metrics",
     "Middleware",
+    "Notification",
+    "OperationKind",
+    "OperationMetrics",
     "Query",
     "Request",
     "RequestId",
@@ -56,6 +62,8 @@ HELLO: Final = "hello"
 """The agent introduces the process: `HelloParams`, the result is `None`."""
 GET_MANIFEST: Final = "get_manifest"
 """The server asks the agent for its manifest: no params, the result is `Manifest`."""
+METRICS: Final = "metrics"
+"""The agent sends the load of the process: a notification, the params are `Metrics`."""
 
 PARSE_ERROR: Final = -32700
 INVALID_REQUEST: Final = -32600
@@ -79,6 +87,12 @@ class Response[ResultT](TypedDict):
     jsonrpc: Literal["2.0"]
     id: RequestId
     result: ResultT
+
+
+class Notification[ParamsT](TypedDict):
+    jsonrpc: Literal["2.0"]
+    method: str
+    params: ParamsT
 
 
 class ErrorObject(TypedDict):
@@ -238,3 +252,41 @@ class Manifest(TypedDict):
     effect_middlewares: Sequence[Middleware]
     """The middlewares the effects run, each once, they bind nothing."""
     dependencies: Sequence[Dependency]
+
+
+# ── Metrics ───────────────────────────────────────────────
+# The counters accumulate from the start of the agent, a reconnection does not reset them. Rates and percentiles
+# come from the difference of two snapshots.
+
+type OperationKind = Literal["command_handler", "query_handler", "event_handler"]
+
+
+class OperationMetrics(TypedDict):
+    name: str
+    """The name of the command or the query, of a handler of an event — `event.handler`."""
+    kind: OperationKind
+    started: int
+    succeeded: int
+    failed: int
+    """Finished with any exception but a cancellation, a domain error too."""
+    cancelled: int
+    durations: Sequence[int]
+    """The finished operations by the buckets of `Metrics.duration_buckets`, the last one is longer than its last
+    bound. A bucket counts only the durations of its own range, so the sum is the number of finished operations."""
+
+
+class Metrics(TypedDict):
+    uptime: float
+    """Monotonic seconds from the start of the agent."""
+    full: bool
+    """The first snapshot of a connection is full, the next ones carry only the operations that changed since the
+    previous snapshot. An operation absent from a full snapshot never started."""
+    duration_buckets: NotRequired[Sequence[float]]
+    """The upper bounds of the buckets in seconds, each including its bound, only in a full snapshot."""
+    operations: Sequence[OperationMetrics]
+    loop_lag_max: float
+    """The longest delay of the event loop since the previous snapshot in seconds."""
+    cpu_seconds: float
+    """CPU time of the process: user and system time of all its threads."""
+    memory_bytes: int | None
+    """The resident set size of the process, `None` where `/proc` is unavailable."""

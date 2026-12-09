@@ -1,5 +1,5 @@
-from asyncio import all_tasks, timeout
-from collections.abc import AsyncIterator
+from asyncio import all_tasks, sleep, timeout
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from http import HTTPStatus
 from logging import DEBUG, WARNING
@@ -23,6 +23,7 @@ from fidem.ext.dashboard.protocol import (
     PARSE_ERROR,
     HelloParams,
     Manifest,
+    Metrics,
 )
 from fidem.ext.fastapi import lifespan
 from fidem.ext.pydantic import PydanticSerializer
@@ -59,10 +60,14 @@ def unused_url() -> str:
     return f"ws://{host}:{port}"
 
 
+METRICS_PERIOD = 0.01
+
+
 @pytest.fixture(autouse=True)
 def short_delays(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reconnections in milliseconds instead of seconds, the doubling and the jitter stay."""
+    """Reconnections and metrics in milliseconds instead of seconds, the doubling and the jitter stay."""
     monkeypatch.setattr(agent, "_MIN_DELAY", 0.01)
+    monkeypatch.setattr(agent, "_METRICS_PERIOD", METRICS_PERIOD)
 
 
 async def wait_agent_stopped() -> None:
@@ -164,7 +169,7 @@ class TestConnection:
         ]
 
     async def test_reconnects_after_rejected_hello(self, caplog: pytest.LogCaptureFixture) -> None:
-        async with FakeDashboard(reject_hello=True) as dashboard, make_app(dashboard.url):
+        async with FakeDashboard(hello_answer="error") as dashboard, make_app(dashboard.url):
             statuses = [await next_item(dashboard.handshakes) for _ in range(2)]
 
         assert statuses == [HTTPStatus.SWITCHING_PROTOCOLS] * 2
@@ -223,3 +228,75 @@ class TestRequests:
             reply = await dashboard.send("not json")
 
         assert (reply["id"], reply["error"]["code"]) == (None, PARSE_ERROR)
+
+
+async def next_metrics(dashboard: FakeDashboard, matches: Callable[[Metrics], bool]) -> Metrics:
+    """The next snapshot that matches, skipping the others: they come every period whatever the test does."""
+    while not matches(metrics := await next_item(dashboard.metrics)):
+        pass
+    return metrics
+
+
+def has_operations(metrics: Metrics) -> bool:
+    return bool(metrics["operations"])
+
+
+def is_full(metrics: Metrics) -> bool:
+    return metrics["full"]
+
+
+class TestMetrics:
+    async def test_sends_full_snapshot_then_changes(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            first = await next_item(dashboard.metrics)
+            await fidem.handle(Ping())
+            changes = await next_metrics(dashboard, has_operations)
+
+        assert (first["full"], first["operations"]) == (True, [])
+        assert "duration_buckets" in first
+        assert not changes["full"]
+        assert [(metrics["kind"], metrics["name"], metrics["succeeded"]) for metrics in changes["operations"]] == [
+            ("query_handler", "ping", 1)
+        ]
+
+    async def test_starts_each_connection_with_full_snapshot(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await fidem.handle(Ping())
+            await next_metrics(dashboard, has_operations)
+            await dashboard.drop_connections()
+            await next_item(dashboard.hellos)
+            # The snapshots of the lost connection may still wait in the queue.
+            full = await next_metrics(dashboard, is_full)
+            await fidem.handle(Ping())
+            changes = await next_metrics(dashboard, has_operations)
+
+        assert [operation["started"] for operation in full["operations"]] == [1]
+        assert [operation["started"] for operation in changes["operations"]] == [2]
+
+    async def test_sends_nothing_before_answer_to_hello(self) -> None:
+        async with (
+            FakeDashboard(hello_answer="none") as dashboard,
+            make_app(dashboard.url),
+        ):
+            await next_item(dashboard.hellos)
+            await sleep(METRICS_PERIOD * 10)
+
+        assert dashboard.metrics.empty()
+
+    async def test_reconnects_after_failure_of_metrics(
+        self,
+        dashboard: FakeDashboard,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def fail() -> int:
+            raise RuntimeError("metrics")
+
+        monkeypatch.setattr("fidem.ext.dashboard.metrics._memory_bytes", fail)
+
+        async with make_app(dashboard.url):
+            hellos = [await next_item(dashboard.hellos) for _ in range(2)]
+
+        assert len(hellos) == 2
+        assert any(record.exc_text and "RuntimeError: metrics" in record.exc_text for record in caplog.records)
