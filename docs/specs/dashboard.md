@@ -131,16 +131,19 @@ MR дашборда идут после релиза 0.3.0: сервер бер�
       EVENT_HANDLER = "event_handler"
 
 
-  @dataclass(frozen=True, slots=True)
+  @dataclass(frozen=True, slots=True, eq=False)  # операции сравниваются по идентичности
   class Operation:
       kind: OperationKind
       name: str  # "transfer", у обработчика события — "order_paid.notify"
       message_id: MessageId
 
 
-  class OperationObserver(ABC):
-      def operation_started(self, operation: Operation) -> None: ...
-      def operation_finished(self, operation: Operation, error: BaseException | None) -> None: ...
+  class OperationObserver:
+      def operation_started(self, operation: Operation) -> None:
+          pass
+
+      def operation_finished(self, operation: Operation, error: BaseException | None) -> None:
+          pass
 
 
   class Environment:

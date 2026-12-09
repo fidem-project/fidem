@@ -6,7 +6,7 @@ from typing import Any
 
 from fidem.core.di.core import BoundFunction, DependencyKey
 from fidem.core.guards import GuardModel
-from fidem.core.messages import Event
+from fidem.core.messages import Event, EventHandlerName, MessageName
 from fidem.core.middlewares import MiddlewareDef, MiddlewareName
 from fidem.core.operation_engine.definitions import AnyEventHandlerDef, EventDef, MessageDef, MessageMiddleware
 
@@ -15,6 +15,7 @@ __all__ = [
     "HandlerModel",
     "MiddlewareModel",
     "OperationEngineModel",
+    "event_handler_operation_name",
 ]
 
 
@@ -61,3 +62,8 @@ class OperationEngineModel:
     """Declared inputs of the guards."""
     middlewares: Sequence[MiddlewareDef[MessageMiddleware]]
     """The engine middlewares, the handlers without own ones run them."""
+
+
+def event_handler_operation_name(event_name: MessageName, handler_name: EventHandlerName) -> str:
+    """The name of the operation of a handler of an event: a handler is named only among the handlers of its event."""
+    return f"{event_name}.{handler_name}"

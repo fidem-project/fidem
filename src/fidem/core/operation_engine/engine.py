@@ -357,6 +357,16 @@ class OperationEngineImpl(OperationEngine):
         prepared_message = self._type_to_message.get(type(message))
         if prepared_message is None:
             raise MessageNotDefinedError(type(message))
+        return self._handle(prepared_message, message, message_id, inputs)
+
+    def _handle(
+        self,
+        prepared_message: _PreparedMessage[MessageDef[Any]],
+        message: Message[Any],
+        message_id: MessageId,
+        inputs: Collection[object],
+    ) -> ExecutionPlan[Any]:
+        # Inputs are matched inside the operation, so their error is the error of the operation.
         key_to_input = self._guard_container.match_inputs(inputs, prepared_message.input_keys)
         return (yield from self._run_operation(prepared_message, message, message_id, key_to_input))
 
@@ -372,7 +382,7 @@ class OperationEngineImpl(OperationEngine):
         prepared_handler = prepared_event.handlers.get(handler)
         if prepared_handler is None:
             raise EventHandlerNotDefinedError(type(event), handler)
-        yield from self._run_operation(prepared_handler, event, message_id, {})
+        return self._run_operation(prepared_handler, event, message_id, {})
 
     def _run_operation[MessageDefT: _AnyMessageDef](
         self,

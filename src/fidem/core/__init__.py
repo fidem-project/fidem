@@ -53,6 +53,9 @@ from fidem.core.environment import (
     EnvironmentAlreadyStartedError,
     EnvironmentImpl,
     EnvironmentNotStartedError,
+    Operation,
+    OperationKind,
+    OperationObserver,
 )
 from fidem.core.errors import (
     Error,
@@ -126,6 +129,7 @@ from fidem.core.operation_engine.model import (
     HandlerModel,
     MiddlewareModel,
     OperationEngineModel,
+    event_handler_operation_name,
 )
 from fidem.core.outbox import (
     OutboxDispatcherOptions,
@@ -252,9 +256,12 @@ __all__ = [
     "MissingGuardInputError",
     "NewUuidEffect",
     "NowEffect",
+    "Operation",
     "OperationEngine",
     "OperationEngineImpl",
     "OperationEngineModel",
+    "OperationKind",
+    "OperationObserver",
     "OutboxDispatcherOptions",
     "Proceed",
     "Query",
@@ -292,4 +299,5 @@ __all__ = [
     "WriteTransaction",
     "WriteTransactionEffect",
     "WriteTransactionEffectful",
+    "event_handler_operation_name",
 ]
