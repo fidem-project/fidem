@@ -63,7 +63,10 @@ class OperationEngine(ABC):
         message_id: MessageId,
         inputs: Collection[object] = (),
     ) -> ExecutionPlan[ResultT]:
-        """Plans the operation of the command or the query, the guards get the inputs."""
+        """Plans the operation of the command or the query, the guards get the inputs.
+
+        An undeclared message fails on the call, before the plan runs.
+        """
         raise NotImplementedError
 
     @abstractmethod
@@ -73,5 +76,5 @@ class OperationEngine(ABC):
         handler: EventHandlerName,
         message_id: MessageId,
     ) -> ExecutionPlan[None]:
-        """Plans the operation of one handler of the event."""
+        """Plans the operation of one handler of the event, an undeclared event or handler fails on the call."""
         raise NotImplementedError

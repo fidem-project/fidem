@@ -31,6 +31,7 @@ from fidem.core import (
     QueryDef,
     Serializer,
     UnsupportedTypeError,
+    event_handler_operation_name,
 )
 from fidem.core.messages import Event
 from fidem.ext.dashboard import protocol
@@ -126,7 +127,7 @@ class _ManifestBuilder:
             **self._message(definition.name, definition.version, definition.event_type),
             handlers=_by_name(
                 protocol.EventHandler(
-                    **self._handled(_event_operation(definition.name, handler.definition.name), handler),
+                    **self._handled(event_handler_operation_name(definition.name, handler.definition.name), handler),
                     name=handler.definition.name,
                     kind="atomic" if isinstance(handler.definition, AtomicEventHandlerDef) else "staged",
                     events=self._events(handler.events),
@@ -193,12 +194,7 @@ def _handlers(engine: OperationEngineModel) -> Iterator[tuple[str, HandlerModel[
         yield message.definition.name, message
     for event in engine.events:
         for handler in event.handlers:
-            yield _event_operation(event.definition.name, handler.definition.name), handler
-
-
-def _event_operation(event_name: str, handler_name: str) -> str:
-    """A handler is named only among the handlers of its event."""
-    return f"{event_name}.{handler_name}"
+            yield event_handler_operation_name(event.definition.name, handler.definition.name), handler
 
 
 def _effect_middlewares(
