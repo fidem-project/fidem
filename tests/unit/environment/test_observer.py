@@ -1,5 +1,5 @@
 from asyncio import Barrier, CancelledError, Event, create_task
-from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, MutableSequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, MutableSequence, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, override
@@ -8,25 +8,48 @@ from uuid import uuid4
 import pytest
 
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
-from fidem.core.effects import Effectful
-from fidem.core.environment import EffectDef, EnvironmentImpl, Operation, OperationKind, OperationObserver
+from fidem.core.effects import Effectful, InternalEffect
+from fidem.core.environment import EffectDef, EffectNotDefinedError, EnvironmentImpl, OperationObserver, Step
 from fidem.core.guards import GuardDef, GuardInputDef, MissingGuardInputError
-from fidem.core.messages import MessageId, QueryEffect, StagedEffectful, StagedHandler
+from fidem.core.messages import (
+    AtomicEffectful,
+    MessageId,
+    QueryEffect,
+    StagedEffectful,
+    StagedHandler,
+)
+from fidem.core.middlewares import MiddlewareDef
+from fidem.core.operation_engine.definitions import (
+    AtomicCommandDef,
+    CommandDef,
+    EventDef,
+    MessageMiddleware,
+    MessageMiddlewareEffectful,
+    Proceed,
+    StagedCommandDef,
+    StagedEventHandlerDef,
+)
+from fidem.core.operation_engine.engine import OperationEngineImpl
 from fidem.core.operation_engine.errors import (
     EventHandlerNotDefinedError,
     EventNotDefinedError,
     MessageNotDefinedError,
+    UnsupportedEventError,
 )
-from tests.effects import TestInternalEffect
+from fidem.core.operation_engine.instructions import StepKind
+from fidem.core.outbox import WRITE_OUTBOX_EFFECT_NAME, WriteOutboxEffect
+from fidem.core.transactions import WriteTransaction, WriteTransactionEffectful
+from tests.effects import TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
 from tests.messages import OtherEvent, TestCommand, TestEvent, TestQuery
-from tests.unit.environment.helpers import Resource, make_operation_engine
+from tests.transactions import write_transaction
+from tests.unit.environment.helpers import Resource, handle_event, make_operation_engine
 
 
 @dataclass(frozen=True, slots=True)
 class Call:
     observer: str
     method: str
-    operation: Operation
+    step: Step
     error: BaseException | None = None
 
 
@@ -36,23 +59,23 @@ class RecordingObserver(OperationObserver):
         self._name: str = name
 
     @override
-    def operation_started(self, operation: Operation) -> None:
-        self._calls.append(Call(observer=self._name, method="started", operation=operation))
+    def step_started(self, step: Step) -> None:
+        self._calls.append(Call(observer=self._name, method="started", step=step))
 
     @override
-    def operation_finished(self, operation: Operation, error: BaseException | None) -> None:
-        self._calls.append(Call(observer=self._name, method="finished", operation=operation, error=error))
+    def step_finished(self, step: Step, error: BaseException | None) -> None:
+        self._calls.append(Call(observer=self._name, method="finished", step=step, error=error))
 
 
 class FailingObserver(RecordingObserver):
     @override
-    def operation_started(self, operation: Operation) -> None:
-        super().operation_started(operation)
+    def step_started(self, step: Step) -> None:
+        super().step_started(step)
         raise ValueError("observer_error")
 
     @override
-    def operation_finished(self, operation: Operation, error: BaseException | None) -> None:
-        super().operation_finished(operation, error)
+    def step_finished(self, step: Step, error: BaseException | None) -> None:
+        super().step_finished(step, error)
         raise ValueError("observer_error")
 
 
@@ -104,8 +127,149 @@ async def deliver_to_undeclared_handler(environment: EnvironmentImpl) -> None:
     await environment.deliver(TestEvent(), "undeclared", str(uuid4()))
 
 
-def describe(calls: Collection[Call]) -> list[tuple[str, str, OperationKind, str]]:
-    return [(call.observer, call.method, call.operation.kind, call.operation.name) for call in calls]
+def operations(calls: Collection[Call]) -> list[Call]:
+    """The calls of the root steps, the operations."""
+    return [call for call in calls if call.step.parent is None]
+
+
+def describe(calls: Collection[Call]) -> list[tuple[str, str, StepKind, str]]:
+    return [(call.observer, call.method, call.step.kind, call.step.name) for call in operations(calls)]
+
+
+def draw_tree(calls: Sequence[Call]) -> list[str]:
+    """The steps in the order of their start, indented by their depth, each with the type of its error.
+
+    Each started step has to finish once, after its children.
+    """
+    errors: dict[Step, BaseException | None] = {}
+    for call in calls:
+        if call.method == "finished":
+            assert call.step not in errors
+            assert call.step.parent not in errors
+            errors[call.step] = call.error
+    lines: list[str] = []
+    for call in calls:
+        if call.method == "started":
+            error = errors.pop(call.step)
+            suffix = "" if error is None else f" !{type(error).__name__}"
+            lines.append(f"{'  ' * depth(call.step)}{call.step.kind} {call.step.name}{suffix}")
+    assert errors == {}
+    return lines
+
+
+def depth(step: Step) -> int:
+    return 0 if step.parent is None else depth(step.parent) + 1
+
+
+class UndeclaredEffect(InternalEffect[str]):
+    pass
+
+
+def authenticate() -> Effectful[User, QueryEffect]:
+    return User(name="alice")
+    yield  # pyright: ignore[reportUnreachable] - makes the guard a generator
+
+
+def retry() -> MessageMiddlewareEffectful[object]:
+    try:
+        return (yield from Proceed())
+    except ValueError:
+        return (yield from Proceed())
+
+
+def catch_all() -> MessageMiddlewareEffectful[object]:
+    try:
+        return (yield from Proceed())
+    except Exception:  # noqa: BLE001 - checks that an error of the definitions does not reach the middleware
+        return "caught"
+
+
+def handle_as_user(user: User) -> StagedEffectful[str]:
+    return f"{user.name} {(yield from TestInternalEffect())}"
+
+
+def read_and_write() -> AtomicEffectful[str]:
+    yield from TestExternalReadEffect()
+    return write_transaction()
+
+
+def write_without_transaction() -> StagedEffectful[str]:
+    return (yield from TestDatabaseWriteEffect())
+
+
+def publish_event() -> StagedEffectful[str, TestEvent]:
+    yield from TestEvent()
+    return "published"
+
+
+@WriteTransaction
+def publish_other_event_in_transaction() -> WriteTransactionEffectful[str, OtherEvent]:
+    yield from OtherEvent()
+    return (yield from TestDatabaseWriteEffect())
+
+
+def publish_other_event_atomically() -> AtomicEffectful[str, OtherEvent]:
+    yield from ()
+    return publish_other_event_in_transaction()
+
+
+def yield_undeclared_effect() -> StagedEffectful[str]:
+    return (yield from UndeclaredEffect())
+
+
+async def write_outbox() -> None:
+    pass
+
+
+def make_steps_environment(
+    command_def: CommandDef[str],
+    *,
+    guard_defs: Collection[GuardDef[Any]] = (),
+    middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
+    effect_handler: Callable[..., Awaitable[str]] = return_result,
+) -> EnvironmentImpl:
+    """An environment of the command, with the event `test_event` of one handler and `other_event` of none."""
+    return EnvironmentImpl(
+        operation_engine=OperationEngineImpl(
+            command_defs=[command_def],
+            event_defs=[
+                EventDef("test_event", TestEvent, handler_defs=[StagedEventHandlerDef("handler", handle_event)]),
+                EventDef("other_event", OtherEvent),
+            ],
+            guard_defs=guard_defs,
+            middleware_defs=middleware_defs,
+        ),
+        effect_defs=[
+            EffectDef("test_internal", TestInternalEffect, effect_handler),
+            EffectDef("test_external_read", TestExternalReadEffect, return_result),
+            EffectDef("test_database_write", TestDatabaseWriteEffect, return_result),
+            EffectDef(WRITE_OUTBOX_EFFECT_NAME, WriteOutboxEffect, write_outbox),
+        ],
+    )
+
+
+def make_retrying_environment() -> EnvironmentImpl:
+    """The handler of the command needs a guard, its effect fails once, and the inner middleware retries it."""
+
+    async def fail_once() -> str:
+        attempts.append(None)
+        if len(attempts) == 1:
+            raise ValueError("effect_error")
+        return "effect_result"
+
+    attempts: MutableSequence[None] = []
+    return make_steps_environment(
+        StagedCommandDef("test_command", TestCommand, handle_as_user),
+        guard_defs=[GuardDef("authenticate", authenticate)],
+        middleware_defs=[MiddlewareDef("catch_all", catch_all), MiddlewareDef("retry", retry)],
+        effect_handler=fail_once,
+    )
+
+
+async def handle_observed(environment: EnvironmentImpl, calls: MutableSequence[Call]) -> object:
+    async with environment:
+        with environment.observe(RecordingObserver(calls)):
+            return await environment.handle(TestCommand())
 
 
 class TestOperations:
@@ -118,11 +282,12 @@ class TestOperations:
                 await environment.handle(TestCommand())
 
         assert describe(calls) == [
-            ("observer", "started", OperationKind.COMMAND_HANDLER, "test_command"),
-            ("observer", "finished", OperationKind.COMMAND_HANDLER, "test_command"),
+            ("observer", "started", StepKind.COMMAND_HANDLER, "test_command"),
+            ("observer", "finished", StepKind.COMMAND_HANDLER, "test_command"),
         ]
-        assert calls[0].operation is calls[1].operation
-        assert calls[1].error is None
+        [started, finished] = operations(calls)
+        assert started.step is finished.step
+        assert finished.error is None
 
     async def test_reports_query(self) -> None:
         calls: MutableSequence[Call] = []
@@ -133,8 +298,8 @@ class TestOperations:
                 await environment.handle(TestQuery())
 
         assert describe(calls) == [
-            ("observer", "started", OperationKind.QUERY_HANDLER, "test_query"),
-            ("observer", "finished", OperationKind.QUERY_HANDLER, "test_query"),
+            ("observer", "started", StepKind.QUERY_HANDLER, "test_query"),
+            ("observer", "finished", StepKind.QUERY_HANDLER, "test_query"),
         ]
 
     async def test_reports_event_handler_named_by_event_and_handler_with_message_id_of_delivery(self) -> None:
@@ -147,12 +312,12 @@ class TestOperations:
                 await environment.deliver(TestEvent(), "handler", message_id)
 
         assert describe(calls) == [
-            ("observer", "started", OperationKind.EVENT_HANDLER, "test_event.handler"),
-            ("observer", "finished", OperationKind.EVENT_HANDLER, "test_event.handler"),
+            ("observer", "started", StepKind.EVENT_HANDLER, "test_event.handler"),
+            ("observer", "finished", StepKind.EVENT_HANDLER, "test_event.handler"),
         ]
-        assert calls[0].operation.message_id == MessageId(message_id)
+        assert operations(calls)[0].step.message_id == MessageId(message_id)
 
-    async def test_passes_message_id_of_operation(self) -> None:
+    async def test_passes_message_id_of_operation_to_each_step(self) -> None:
         async def handler(message_id: MessageId) -> str:
             message_ids.append(message_id)
             return "effect_result"
@@ -167,7 +332,8 @@ class TestOperations:
             with environment.observe(RecordingObserver(calls)):
                 await environment.handle(TestCommand(), message_id="client_key")
 
-        assert [call.operation.message_id for call in calls] == [message_ids[0], message_ids[0]]
+        assert len(calls) == 6
+        assert {call.step.message_id for call in calls} == {message_ids[0]}
 
     async def test_reports_concurrent_runs_with_same_message_id_as_different_operations(self) -> None:
         async def handler() -> str:
@@ -187,11 +353,11 @@ class TestOperations:
                 await first
                 await second
 
-        first_operation = calls[0].operation
-        second_operation = calls[1].operation
+        first_operation = operations(calls)[0].step
+        second_operation = operations(calls)[1].step
         assert first_operation.message_id == second_operation.message_id
         assert first_operation != second_operation
-        assert [call.operation for call in calls if call.method == "finished"].count(first_operation) == 1
+        assert [call.step for call in operations(calls) if call.method == "finished"].count(first_operation) == 1
 
 
 class TestErrors:
@@ -211,7 +377,8 @@ class TestErrors:
             ):
                 await environment.handle(TestCommand())
 
-        assert calls[1].error is exc_info.value
+        [_, finished] = operations(calls)
+        assert finished.error is exc_info.value
 
     async def test_reports_error_of_guard(self) -> None:
         def authenticate() -> Effectful[User, QueryEffect]:
@@ -232,7 +399,8 @@ class TestErrors:
             ):
                 await environment.handle(TestCommand())
 
-        assert calls[1].error is exc_info.value
+        [_, finished] = operations(calls)
+        assert finished.error is exc_info.value
 
     async def test_reports_missing_guard_input(self) -> None:
         def authenticate(token: AccessToken) -> Effectful[User, QueryEffect]:
@@ -253,7 +421,8 @@ class TestErrors:
             with environment.observe(RecordingObserver(calls)), pytest.raises(MissingGuardInputError) as exc_info:
                 await environment.handle(TestCommand())
 
-        assert calls[1].error is exc_info.value
+        [_, finished] = operations(calls)
+        assert finished.error is exc_info.value
 
     async def test_reports_error_of_closing_message_scope(self) -> None:
         async def resource() -> AsyncGenerator[Resource]:
@@ -276,7 +445,8 @@ class TestErrors:
             ):
                 await environment.handle(TestCommand())
 
-        assert calls[1].error is exc_info.value
+        [_, finished] = operations(calls)
+        assert finished.error is exc_info.value
 
     async def test_reports_cancellation_as_cancelled_error(self) -> None:
         async def handler() -> str:
@@ -298,7 +468,8 @@ class TestErrors:
                 with pytest.raises(CancelledError):
                     await task
 
-        assert isinstance(calls[1].error, CancelledError)
+        [_, finished] = operations(calls)
+        assert isinstance(finished.error, CancelledError)
 
     @pytest.mark.parametrize(
         argnames=("run", "error_type"),
@@ -354,11 +525,19 @@ class TestObservers:
             ):
                 await environment.handle(TestCommand())
 
-        assert [(call.observer, call.method) for call in calls] == [
-            ("first", "started"),
-            ("second", "started"),
-            ("first", "finished"),
-            ("second", "finished"),
+        assert [(call.observer, call.method, call.step.kind) for call in calls] == [
+            ("first", "started", StepKind.COMMAND_HANDLER),
+            ("second", "started", StepKind.COMMAND_HANDLER),
+            ("first", "started", StepKind.HANDLER),
+            ("second", "started", StepKind.HANDLER),
+            ("first", "started", StepKind.EFFECT),
+            ("second", "started", StepKind.EFFECT),
+            ("first", "finished", StepKind.EFFECT),
+            ("second", "finished", StepKind.EFFECT),
+            ("first", "finished", StepKind.HANDLER),
+            ("second", "finished", StepKind.HANDLER),
+            ("first", "finished", StepKind.COMMAND_HANDLER),
+            ("second", "finished", StepKind.COMMAND_HANDLER),
         ]
 
     async def test_calls_observer_twice_when_it_is_connected_twice(self) -> None:
@@ -370,7 +549,7 @@ class TestObservers:
             with environment.observe(observer), environment.observe(observer):
                 await environment.handle(TestCommand())
 
-        assert [call.method for call in calls] == ["started", "started", "finished", "finished"]
+        assert [call.method for call in operations(calls)] == ["started", "started", "finished", "finished"]
 
     async def test_does_not_call_observer_after_exit_from_observe(self) -> None:
         calls: MutableSequence[Call] = []
@@ -381,7 +560,7 @@ class TestObservers:
                 await environment.handle(TestCommand())
             await environment.handle(TestCommand())
 
-        assert [call.method for call in calls] == ["started", "finished"]
+        assert [call.method for call in operations(calls)] == ["started", "finished"]
 
     async def test_sees_operations_when_connected_before_start(self) -> None:
         calls: MutableSequence[Call] = []
@@ -391,7 +570,7 @@ class TestObservers:
             async with environment:
                 await environment.handle(TestCommand())
 
-        assert [call.method for call in calls] == ["started", "finished"]
+        assert [call.method for call in operations(calls)] == ["started", "finished"]
 
     async def test_does_not_report_finish_to_observer_connected_during_operation(self) -> None:
         async def handler() -> str:
@@ -408,9 +587,10 @@ class TestObservers:
             with environment.observe(RecordingObserver(calls, "early")), stack:
                 await environment.handle(TestCommand())
 
-        assert [(call.observer, call.method) for call in calls] == [("early", "started"), ("early", "finished")]
+        assert [call for call in calls if call.observer == "late"] == []
+        assert [call.method for call in operations(calls)] == ["started", "finished"]
 
-    async def test_does_not_report_finish_to_observer_disconnected_during_operation(self) -> None:
+    async def test_reports_nothing_more_to_observer_disconnected_during_operation(self) -> None:
         async def handler() -> str:
             stack.close()
             return "effect_result"
@@ -425,7 +605,11 @@ class TestObservers:
             stack.enter_context(environment.observe(RecordingObserver(calls)))
             await environment.handle(TestCommand())
 
-        assert [call.method for call in calls] == ["started"]
+        assert [(call.method, call.step.kind) for call in calls] == [
+            ("started", StepKind.COMMAND_HANDLER),
+            ("started", StepKind.HANDLER),
+            ("started", StepKind.EFFECT),
+        ]
 
 
 class TestObserverErrors:
@@ -438,10 +622,10 @@ class TestObserverErrors:
                 result = await environment.handle(TestCommand())
 
         assert result == "result"
-        assert [(record.name, record.exc_info is not None) for record in caplog.records] == [
+        assert len(caplog.records) == len(calls)
+        assert {(record.name, record.exc_info is not None) for record in caplog.records} == {
             ("fidem.core.environment", True),
-            ("fidem.core.environment", True),
-        ]
+        }
 
     async def test_reports_finish_and_calls_next_observer_after_error_of_observer(self) -> None:
         calls: MutableSequence[Call] = []
@@ -454,7 +638,7 @@ class TestObserverErrors:
             ):
                 await environment.handle(TestCommand())
 
-        assert [(call.observer, call.method) for call in calls] == [
+        assert [(call.observer, call.method) for call in operations(calls)] == [
             ("failing", "started"),
             ("next", "started"),
             ("failing", "finished"),
@@ -483,3 +667,159 @@ class TestDefaultObserver:
                 result = await environment.handle(TestCommand())
 
         assert result == "result"
+
+
+class TestSteps:
+    async def test_reports_guard_middlewares_and_each_attempt_of_proceed_in_tree(self) -> None:
+        calls: MutableSequence[Call] = []
+
+        result = await handle_observed(make_retrying_environment(), calls)
+
+        assert result == "alice effect_result"
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  guard authenticate",
+            "  middleware catch_all",
+            "    middleware retry",
+            "      handler test_command !ValueError",
+            "        effect test_internal !ValueError",
+            "      handler test_command",
+            "        effect test_internal",
+        ]
+
+    async def test_returns_same_result_without_observers(self) -> None:
+        environment = make_retrying_environment()
+
+        async with environment:
+            result = await environment.handle(TestCommand())
+
+        assert result == "alice effect_result"
+
+    async def test_puts_reads_and_transaction_of_atomic_handler_into_step_of_handler(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(AtomicCommandDef("test_command", TestCommand, read_and_write))
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  handler test_command",
+            "    effect test_external_read",
+            f"    transaction {write_transaction.name}",
+            "      effect test_database_write",
+        ]
+
+    async def test_reports_implicit_transaction_with_database_effect_inside(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(StagedCommandDef("test_command", TestCommand, write_without_transaction))
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  handler test_command",
+            "    transaction fidem.core.transactions.implicit_write",
+            "      effect test_database_write",
+        ]
+
+    async def test_reports_event_published_by_handler_and_then_write_to_outbox(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(
+            StagedCommandDef("test_command", TestCommand, publish_event, event_types=[TestEvent]),
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  handler test_command",
+            "    event test_event",
+            "    transaction fidem.core.transactions.implicit_write",
+            f"      effect {WRITE_OUTBOX_EFFECT_NAME}",
+        ]
+
+    async def test_reports_event_without_handlers_published_in_transaction(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(
+            AtomicCommandDef("test_command", TestCommand, publish_other_event_atomically, event_types=[OtherEvent]),
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  handler test_command",
+            f"    transaction {publish_other_event_in_transaction.name}",
+            "      event other_event",
+            "      effect test_database_write",
+        ]
+
+    async def test_reports_error_of_definitions_on_each_step_without_step_of_rejected_event(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(
+            # The definition declares no events, so the event the handler publishes is rejected.
+            StagedCommandDef("test_command", TestCommand, publish_event),
+            middleware_defs=[MiddlewareDef("catch_all", catch_all)],
+        )
+
+        with pytest.raises(UnsupportedEventError):
+            await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command !UnsupportedEventError",
+            "  middleware catch_all !UnsupportedEventError",
+            "    handler test_command !UnsupportedEventError",
+        ]
+
+    async def test_names_step_of_undeclared_effect_by_its_type(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(StagedCommandDef("test_command", TestCommand, yield_undeclared_effect))
+
+        with pytest.raises(EffectNotDefinedError):
+            await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command !EffectNotDefinedError",
+            "  handler test_command !EffectNotDefinedError",
+            "    effect tests.unit.environment.test_observer.UndeclaredEffect !EffectNotDefinedError",
+        ]
+
+    async def test_reports_query_and_handler_of_event(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_environment()
+
+        async with environment:
+            with environment.observe(RecordingObserver(calls)):
+                await environment.handle(TestQuery())
+                await environment.deliver(TestEvent(), "handler", str(uuid4()))
+
+        assert draw_tree(calls) == [
+            "query_handler test_query",
+            "  handler test_query",
+            "event_handler test_event.handler",
+            "  handler test_event.handler",
+        ]
+
+    async def test_finishes_each_open_step_with_cancelled_error_before_its_parent(self) -> None:
+        async def handler() -> str:
+            handler_started.set()
+            await Event().wait()
+            return "effect_result"
+
+        calls: MutableSequence[Call] = []
+        handler_started = Event()
+        environment = make_environment(effect_handler=handler)
+
+        async with environment:
+            with environment.observe(RecordingObserver(calls)):
+                task = create_task(environment.handle(TestCommand()))
+                await handler_started.wait()
+                task.cancel()
+                with pytest.raises(CancelledError):
+                    await task
+
+        assert draw_tree(calls) == [
+            "command_handler test_command !CancelledError",
+            "  handler test_command !CancelledError",
+            "    effect test_internal !CancelledError",
+        ]

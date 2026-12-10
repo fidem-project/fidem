@@ -151,24 +151,20 @@ class TestHandle:
 
         assert exc_info.value is effect_error
 
-    async def test_does_not_throw_effect_not_defined_error_into_execution_plan(self) -> None:
-        def execution_plan(**_: object) -> ExecutionPlan[str]:
-            nonlocal is_execution_plan_closed
+    async def test_does_not_throw_effect_not_defined_error_into_handler(self) -> None:
+        def handler() -> StagedEffectful[str]:
             try:
-                yield make_instruction()
-            except Exception:  # noqa: BLE001 - checks that no error reaches the execution plan
-                return "swallowed"
-            finally:
-                is_execution_plan_closed = True
-            return "unreachable"
+                return (yield from TestInternalEffect())
+            except EffectNotDefinedError:
+                return "caught"
 
-        is_execution_plan_closed = False
+        environment = EnvironmentImpl(
+            operation_engine=OperationEngineImpl(command_defs=[StagedCommandDef("test", TestCommand, handler)]),
+        )
 
-        async with EnvironmentImpl(operation_engine=make_operation_engine_mock(execution_plan)) as environment:
+        async with environment:
             with pytest.raises(EffectNotDefinedError):
                 await environment.handle(TestCommand())
-
-        assert is_execution_plan_closed
 
     async def test_raises_effect_not_defined_error_when_effect_not_defined(self) -> None:
         operation_engine_mock = make_operation_engine_mock(

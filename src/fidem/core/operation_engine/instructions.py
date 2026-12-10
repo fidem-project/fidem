@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from fidem.core.effects import Effect, Effectful, EffectId, HandledEffect
@@ -15,7 +16,9 @@ __all__ = [
     "HandledEffect",
     "Instruction",
     "OperationEngine",
+    "RunStepInstruction",
     "RunTransactionInstruction",
+    "StepKind",
 ]
 
 
@@ -46,6 +49,32 @@ class RunTransactionInstruction[ResultT](Instruction[ResultT]):
     """Runs the plan in one database transaction and returns its result."""
 
     transaction: AnyTransaction
+    plan: ExecutionPlan[ResultT]
+
+
+class StepKind(StrEnum):
+    # The root steps are the operations.
+    COMMAND_HANDLER = "command_handler"
+    QUERY_HANDLER = "query_handler"
+    EVENT_HANDLER = "event_handler"
+    # The steps inside an operation.
+    GUARD = "guard"
+    MIDDLEWARE = "middleware"
+    HANDLER = "handler"
+    TRANSACTION = "transaction"
+    EFFECT = "effect"
+    EVENT = "event"
+
+
+@dataclass(frozen=True, slots=True)
+class RunStepInstruction[ResultT](Instruction[ResultT]):
+    """Runs the plan as a step of the operation and returns its result.
+
+    An error of the plan finishes the step before it reaches the plan around the step.
+    """
+
+    kind: StepKind
+    name: str
     plan: ExecutionPlan[ResultT]
 
 

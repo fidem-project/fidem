@@ -57,6 +57,7 @@ from fidem.core.environment import (
     EnvironmentNotStartedError,
 )
 from fidem.core.errors import (
+    DefinitionError,
     Error,
 )
 from fidem.core.guards import (
@@ -123,6 +124,7 @@ __all__ = [
     "DatabaseReadEffect",
     "DatabaseWriteEffect",
     "Definition",
+    "DefinitionError",
     "Effect",
     "EffectCall",
     "EffectDependencyLifetime",

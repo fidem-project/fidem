@@ -1,10 +1,11 @@
 from collections.abc import Callable, Collection, MutableSequence, Sequence
-from typing import Any
+from dataclasses import replace
+from typing import Any, override
 from unittest.mock import ANY
 
 from fidem.core.effects import Effect, Effectful
 from fidem.core.guards import GuardDef, GuardInputDef
-from fidem.core.messages import Event, Message, MessageId, StagedHandler
+from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, Query, StagedHandler
 from fidem.core.middlewares import MiddlewareDef
 from fidem.core.operation_engine.definitions import (
     AtomicCommandDef,
@@ -20,12 +21,59 @@ from fidem.core.operation_engine.instructions import (
     ExecutionPlan,
     HandledEffect,
     Instruction,
+    RunStepInstruction,
     RunTransactionInstruction,
 )
 from fidem.core.testing import YieldStep, assert_generator
 from fidem.core.transactions import AnyTransaction
 from tests.effects import TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
 from tests.messages import TestCommand, TestQuery
+
+
+class EngineWithoutSteps(OperationEngineImpl):
+    """Runs the plan of each step in place, like an environment without observers, so a test sees the bare effects.
+
+    The tree of the steps is checked by the tests of the environment.
+    """
+
+    @override
+    def handle[ResultT](
+        self,
+        message: Command[ResultT] | Query[ResultT],
+        message_id: MessageId,
+        inputs: Collection[object] = (),
+    ) -> ExecutionPlan[ResultT]:
+        return run_steps_in_place(super().handle(message, message_id, inputs))
+
+    @override
+    def deliver(self, event: Event, handler: EventHandlerName, message_id: MessageId) -> ExecutionPlan[None]:
+        return run_steps_in_place(super().deliver(event, handler, message_id))
+
+
+def run_steps_in_place[ResultT](execution_plan: ExecutionPlan[ResultT]) -> ExecutionPlan[ResultT]:
+    try:
+        instruction = execution_plan.send(None)
+        while True:
+            try:
+                result = yield from _run_in_place(instruction)
+            except Exception as exc:  # noqa: BLE001 - the plan decides how to handle the error
+                instruction = execution_plan.throw(exc)
+            else:
+                instruction = execution_plan.send(result)
+    except StopIteration as exc:
+        return exc.value
+    finally:
+        execution_plan.close()
+
+
+def _run_in_place(instruction: Instruction[Any]) -> ExecutionPlan[Any]:
+    match instruction:
+        case RunStepInstruction(plan=plan):
+            return (yield from run_steps_in_place(plan))
+        case RunTransactionInstruction(plan=plan):
+            return (yield replace(instruction, plan=run_steps_in_place(plan)))
+        case _:
+            return (yield instruction)
 
 
 class Service:
@@ -50,8 +98,8 @@ def make_engine(
     command_def_type: type[StagedCommandDef[Any]] | type[AtomicCommandDef[Any]] = StagedCommandDef,
     event_defs: Collection[EventDef[Any]] = (),
     event_types: Collection[type[Event]] = (),
-) -> OperationEngineImpl:
-    return OperationEngineImpl(
+) -> EngineWithoutSteps:
+    return EngineWithoutSteps(
         command_defs=[
             command_def_type(
                 name="test",
@@ -72,8 +120,8 @@ def make_query_engine(
     guard_defs: Collection[GuardDef[Any] | GuardInputDef[Any]] = (),
     middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
     query_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] | None = None,
-) -> OperationEngineImpl:
-    return OperationEngineImpl(
+) -> EngineWithoutSteps:
+    return EngineWithoutSteps(
         query_defs=[
             QueryDef(
                 name="test_query",

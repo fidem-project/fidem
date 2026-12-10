@@ -1,14 +1,14 @@
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Collection, Generator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, contextmanager
-from dataclasses import dataclass
-from enum import StrEnum
+from dataclasses import dataclass, replace
 from functools import partial
 from inspect import iscoroutinefunction
 from logging import getLogger
 from types import TracebackType
 from typing import Any, ClassVar, Final, Self
 
+from fidem.core._functions import full_name
 from fidem.core._ids import message_id_from_key, new_message_id
 from fidem.core._validation import check_unique
 from fidem.core.di.core import BoundFunction, DependencyKey, UnsupportedFunctionError
@@ -22,7 +22,7 @@ from fidem.core.di.effects import (
     Scopes,
 )
 from fidem.core.effects import DatabaseEffect, Effect, EffectName, EffectVersion
-from fidem.core.errors import Error
+from fidem.core.errors import DefinitionError, Error
 from fidem.core.messages import Command, Event, EventHandlerName, Message, MessageId, MessageName, Query
 from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.instructions import (
@@ -31,7 +31,9 @@ from fidem.core.operation_engine.instructions import (
     ExecutionPlan,
     Instruction,
     OperationEngine,
+    RunStepInstruction,
     RunTransactionInstruction,
+    StepKind,
 )
 from fidem.core.operation_engine.model import OperationEngineModel, event_handler_operation_name
 from fidem.core.transactions import AnyTransaction, TransactionContext
@@ -48,9 +50,8 @@ __all__ = [
     "EnvironmentAlreadyStartedError",
     "EnvironmentImpl",
     "EnvironmentNotStartedError",
-    "Operation",
-    "OperationKind",
     "OperationObserver",
+    "Step",
 ]
 
 _logger = getLogger(__name__)
@@ -102,37 +103,39 @@ class ApplicationModel:
         )
 
 
-class OperationKind(StrEnum):
-    COMMAND_HANDLER = "command_handler"
-    QUERY_HANDLER = "query_handler"
-    EVENT_HANDLER = "event_handler"
-
-
 @dataclass(frozen=True, slots=True, eq=False)
-class Operation:
-    """A run of a command or a query by `handle` or of one handler of an event by `deliver`.
+class Step:
+    """A part of an operation with a start and a finish, the steps of an operation make a tree.
 
-    Operations compare by identity: two concurrent runs with the same message id are two operations.
+    The root step is the operation: a run of a command or a query by `handle` or of one handler of an event by
+    `deliver`. Steps compare by identity: two concurrent runs with the same message id are two operations, and two
+    attempts of `Proceed` are two steps.
     """
 
-    kind: OperationKind
+    kind: StepKind
     name: str
-    """The name of the command or the query, of a handler of an event — `event.handler`."""
+    """The name of what the step runs, an operation and a handler of an event are named `event.handler`."""
     message_id: MessageId
+    """The message id of the operation of the step."""
+    parent: "Step | None"
+    """`None` for the operation."""
 
 
 class OperationObserver:
-    """Watches the operations of an environment, see `Environment.observe`.
+    """Watches the steps of the operations of an environment, see `Environment.observe`.
 
     The methods do nothing by default, so a new method breaks no observer. They are called synchronously inside
     the operation and must not block, an exception of a method is logged and does not reach the operation.
     """
 
-    def operation_started(self, operation: Operation) -> None:
-        """Called before the message scope of the operation is made."""
+    def step_started(self, step: Step) -> None:
+        """Called before the step runs, an operation starts before its message scope is made."""
 
-    def operation_finished(self, operation: Operation, error: BaseException | None) -> None:
-        """Called after the message scope of the operation is closed, a cancellation comes as `CancelledError`."""
+    def step_finished(self, step: Step, error: BaseException | None) -> None:
+        """Called after the step and its children, with the error of the step, a cancellation comes as `CancelledError`.
+
+        An operation finishes after its message scope is closed.
+        """
 
 
 class Environment(AbstractAsyncContextManager["Environment", None], ABC):
@@ -165,10 +168,10 @@ class Environment(AbstractAsyncContextManager["Environment", None], ABC):
     def observe(self, observer: OperationObserver) -> AbstractContextManager[None]:
         """Connects the observer until the exit from the returned context, the environment may be not started yet.
 
-        The observer sees the operations that start after the connection and gets the finish of an operation only
-        if it is still connected. Observers are called in the order of connection, each connection is its own
-        even for the same observer. An undeclared message or handler and an invalid message id fail before the
-        operation starts, so the observer sees nothing of them.
+        The observer sees the steps of the operations that start after the connection, while it is connected.
+        Observers are called in the order of connection, each connection is its own even for the same observer.
+        An undeclared message or handler and an invalid message id fail before the operation starts, so the
+        observer sees nothing of them.
         """
         raise NotImplementedError
 
@@ -182,7 +185,7 @@ class DuplicateEffectDefError(Error):
         super().__init__(effect_defs)
 
 
-class EffectNotDefinedError(Error):
+class EffectNotDefinedError(DefinitionError):
     def __init__(self, effect_type: type[Effect[Any]]) -> None:
         super().__init__(effect_type)
 
@@ -201,22 +204,57 @@ class _PreparedEffect:
     handler: PreparedEffectHandler
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(slots=True, eq=False)
 class _Subscription:
     """One connection of an observer, the same observer connected twice has two."""
 
     observer: OperationObserver
+    connected: bool = True
+    """Turns `False` on the exit from `observe`, an operation that started before keeps the subscription."""
 
 
-def _notify[*ArgsT](
-    method: Callable[[Operation, *ArgsT], None],
-    operation: Operation,
-    *args: *ArgsT,
-) -> None:
+@dataclass(frozen=True, slots=True)
+class _Context:
+    """Where the instructions of a plan of one operation run and which step they belong to."""
+
+    scopes: Scopes
+    subscriptions: tuple[_Subscription, ...]
+    """Connected when the operation started."""
+    message_id: MessageId
+    step: Step | None = None
+    """The step that runs, the parent of the steps it starts, `None` before the operation starts."""
+    transaction_scope: Scope | None = None
+
+    async def run_step[ResultT](
+        self,
+        kind: StepKind,
+        name: str,
+        run: Callable[["_Context"], Awaitable[ResultT]],
+    ) -> ResultT:
+        """Runs a step, `run` gets the context of its children."""
+        step = Step(kind=kind, name=name, message_id=self.message_id, parent=self.step)
+        for observer in self._observers():
+            _notify(observer.step_started, step)
+        try:
+            result = await run(replace(self, step=step))
+        except BaseException as exc:
+            # Notified here and not in `finally`: a local holding the error would keep its frames in a cycle.
+            for observer in self._observers():
+                _notify(observer.step_finished, step, exc)
+            raise
+        for observer in self._observers():
+            _notify(observer.step_finished, step, None)
+        return result
+
+    def _observers(self) -> Iterator[OperationObserver]:
+        return (subscription.observer for subscription in self.subscriptions if subscription.connected)
+
+
+def _notify[*ArgsT](method: Callable[[Step, *ArgsT], None], step: Step, *args: *ArgsT) -> None:
     try:
-        method(operation, *args)
+        method(step, *args)
     except Exception:
-        _logger.exception("Operation observer failed on %s %s", operation.kind, operation.name)
+        _logger.exception("Operation observer failed on %s %s", step.kind, step.name)
 
 
 class EnvironmentImpl(Environment):
@@ -343,10 +381,12 @@ class EnvironmentImpl(Environment):
         resolved_message_id = new_message_id() if message_id is None else message_id_from_key(message_id)
         # The engine fails on an undeclared message here, before the operation starts.
         execution_plan = self._operation_engine.handle(message=message, message_id=resolved_message_id, inputs=inputs)
-        kind = OperationKind.QUERY_HANDLER if isinstance(message, Query) else OperationKind.COMMAND_HANDLER
-        return await self._run_message(
-            operation=Operation(kind=kind, name=self._message_names[type(message)], message_id=resolved_message_id),
+        kind = StepKind.QUERY_HANDLER if isinstance(message, Query) else StepKind.COMMAND_HANDLER
+        return await self._run_operation(
+            kind=kind,
+            name=self._message_names[type(message)],
             message=message,
+            message_id=resolved_message_id,
             execution_plan=execution_plan,
         )
 
@@ -354,13 +394,11 @@ class EnvironmentImpl(Environment):
         delivery_message_id = MessageId(message_id)
         # The engine fails on an undeclared event or handler here, before the operation starts.
         execution_plan = self._operation_engine.deliver(event=event, handler=handler, message_id=delivery_message_id)
-        await self._run_message(
-            operation=Operation(
-                kind=OperationKind.EVENT_HANDLER,
-                name=self._event_handler_names[type(event), handler],
-                message_id=delivery_message_id,
-            ),
+        await self._run_operation(
+            kind=StepKind.EVENT_HANDLER,
+            name=self._event_handler_names[type(event), handler],
             message=event,
+            message_id=delivery_message_id,
             execution_plan=execution_plan,
         )
 
@@ -371,45 +409,37 @@ class EnvironmentImpl(Environment):
         try:
             yield
         finally:
+            # An operation that started before keeps the subscription, the flag stops its notifications.
+            subscription.connected = False
             self._subscriptions = tuple(known for known in self._subscriptions if known is not subscription)
 
-    async def _run_message[ResultT](
+    async def _run_operation[ResultT](
         self,
-        operation: Operation,
+        *,
+        kind: StepKind,
+        name: str,
         message: Message[ResultT],
+        message_id: MessageId,
         execution_plan: ExecutionPlan[ResultT],
     ) -> ResultT:
-        application_scope = self._get_application_scope()
-        subscriptions = self._subscriptions
-        for subscription in subscriptions:
-            _notify(subscription.observer.operation_started, operation)
-        error: BaseException | None = None
-        try:
-            async with self._dependency_container.make_message_scope(message, operation.message_id) as message_scope:
-                scopes = {
-                    EffectDependencyLifetime.APPLICATION: application_scope,
-                    EffectDependencyLifetime.MESSAGE: message_scope,
-                }
-                return await self._run_execution_plan(execution_plan, scopes)
-        except BaseException as exc:
-            error = exc
-            raise
-        finally:
-            for subscription in subscriptions:
-                # An observer disconnected during the operation gets nothing more.
-                if subscription in self._subscriptions:
-                    _notify(subscription.observer.operation_finished, operation, error)
+        async def run(context: _Context) -> ResultT:
+            # The operation is the root step, so its step includes the message scope.
+            async with self._dependency_container.make_message_scope(message, message_id) as message_scope:
+                scopes = {**context.scopes, EffectDependencyLifetime.MESSAGE: message_scope}
+                return await self._run_execution_plan(execution_plan, replace(context, scopes=scopes))
 
-    async def _run_execution_plan[ResultT](
-        self,
-        execution_plan: ExecutionPlan[ResultT],
-        scopes: Scopes,
-        transaction_scope: Scope | None = None,
-    ) -> ResultT:
+        context = _Context(
+            scopes={EffectDependencyLifetime.APPLICATION: self._get_application_scope()},
+            subscriptions=self._subscriptions,
+            message_id=message_id,
+        )
+        return await context.run_step(kind, name, run)
+
+    async def _run_execution_plan[ResultT](self, execution_plan: ExecutionPlan[ResultT], context: _Context) -> ResultT:
         try:
             instruction = execution_plan.send(None)
             while True:
-                run_instruction = self._resolve_instruction(instruction, scopes, transaction_scope)
+                run_instruction = self._resolve_instruction(instruction, context)
                 try:
                     instruction_result = await run_instruction()
                 except Exception as exc:  # noqa: BLE001 - the execution plan decides how to handle the error
@@ -421,34 +451,36 @@ class EnvironmentImpl(Environment):
         finally:
             execution_plan.close()
 
-    def _resolve_instruction(
-        self,
-        instruction: Instruction[Any],
-        scopes: Scopes,
-        transaction_scope: Scope | None,
-    ) -> CallNext:
+    def _resolve_instruction(self, instruction: Instruction[Any], context: _Context) -> CallNext:
         match instruction:
             case CallEffectHandlerInstruction(call=effect_call):
-                return self._make_effect_chain(effect_call, scopes, transaction_scope)
+                effect_name = self._effect_name(type(effect_call.effect))
+                return partial(context.run_step, StepKind.EFFECT, effect_name, partial(self._call_effect, effect_call))
             # A nested transaction would silently take another connection instead of joining the transaction.
-            case RunTransactionInstruction(transaction=transaction, plan=plan) if transaction_scope is None:
-                return partial(self._run_transaction, transaction=transaction, plan=plan, scopes=scopes)
+            case RunTransactionInstruction(transaction=transaction, plan=plan) if context.transaction_scope is None:
+                return partial(
+                    context.run_step,
+                    StepKind.TRANSACTION,
+                    transaction.name,
+                    partial(self._run_transaction, transaction, plan),
+                )
+            case RunStepInstruction(kind=kind, name=name, plan=plan):
+                return partial(context.run_step, kind, name, partial(self._run_execution_plan, plan))
             case _:
                 raise NotImplementedError(instruction)
 
-    def _make_effect_chain(self, effect_call: EffectCall, scopes: Scopes, transaction_scope: Scope | None) -> CallNext:
-        """Makes the call of the outer middleware of the effect, the last one calls the handler."""
+    def _effect_name(self, effect_type: type[Effect[Any]]) -> str:
+        """The name of the declared effect, an undeclared one is named after its type."""
+        prepared_effect = self._type_to_effect.get(effect_type)
+        return full_name(effect_type) if prepared_effect is None else prepared_effect.model.definition.name
+
+    async def _call_effect(self, effect_call: EffectCall, context: _Context) -> object:
+        """Calls the outer middleware of the effect, the last one calls the handler."""
         prepared_effect = self._get_effect(type(effect_call.effect))
-        call_next: CallNext = partial(
-            self._call_effect_handler,
-            prepared_effect=prepared_effect,
-            effect_call=effect_call,
-            scopes=scopes,
-            transaction_scope=transaction_scope,
-        )
+        call_next: CallNext = partial(self._call_effect_handler, prepared_effect, effect_call, context)
         for middleware_def in reversed(prepared_effect.model.middlewares):
             call_next = partial(middleware_def.middleware, effect_call, call_next)
-        return call_next
+        return await call_next()
 
     def _get_effect(self, effect_type: type[Effect[Any]]) -> _PreparedEffect:
         prepared_effect = self._type_to_effect.get(effect_type)
@@ -457,26 +489,23 @@ class EnvironmentImpl(Environment):
         return prepared_effect
 
     async def _run_transaction(
-        self,
-        transaction: AnyTransaction,
-        plan: ExecutionPlan[Any],
-        scopes: Scopes,
+        self, transaction: AnyTransaction, plan: ExecutionPlan[Any], context: _Context
     ) -> object:
         transaction_context = TransactionContext(transaction=transaction)
         async with self._dependency_container.make_transaction_scope(transaction_context) as transaction_scope:
-            return await self._run_execution_plan(plan, scopes, transaction_scope)
+            return await self._run_execution_plan(plan, replace(context, transaction_scope=transaction_scope))
 
     async def _call_effect_handler(
         self,
         prepared_effect: _PreparedEffect,
         effect_call: EffectCall,
-        scopes: Scopes,
-        transaction_scope: Scope | None,
+        context: _Context,
     ) -> object:
         effect_scope = self._dependency_container.make_effect_scope(effect_call.effect, effect_call.effect_id)
+        transaction_scope = context.transaction_scope
         async with effect_scope:
             effect_scopes = {
-                **scopes,
+                **context.scopes,
                 EffectDependencyLifetime.TRANSACTION: (
                     self._NO_TRANSACTION_SCOPE if transaction_scope is None else transaction_scope
                 ),
