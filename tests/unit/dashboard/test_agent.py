@@ -1,7 +1,8 @@
-from asyncio import all_tasks, sleep, timeout
-from collections.abc import AsyncIterator, Callable
+from asyncio import Event, all_tasks, create_task, sleep, timeout
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from http import HTTPStatus
+from json import dumps
 from logging import DEBUG, WARNING
 from os import getpid
 from socket import gethostname, socket
@@ -10,7 +11,17 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 
-from fidem import Fidem, Query, instance, query, query_handler
+from fidem import (
+    ExternalReadEffect,
+    Fidem,
+    Query,
+    QueryEffectful,
+    effect,
+    effect_handler,
+    instance,
+    query,
+    query_handler,
+)
 from fidem.core import DependencyNotFoundError
 from fidem.ext.dashboard import agent
 from fidem.ext.dashboard.agent import AGENT_NAME, DashboardAgent
@@ -20,15 +31,20 @@ from fidem.ext.dashboard.protocol import (
     INVALID_PARAMS,
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
+    OPERATION_NOT_FOUND,
     PARSE_ERROR,
+    SUBSCRIBE,
+    UNSUBSCRIBE,
     HelloParams,
     Manifest,
     Metrics,
+    Operation,
+    Operations,
 )
 from fidem.ext.fastapi import lifespan
 from fidem.ext.pydantic import PydanticSerializer
 from tests.applications import TEST_NAME, TEST_ROLE, TEST_VERSION, make_fidem
-from tests.unit.dashboard.server import TOKEN, FakeDashboard, next_item
+from tests.unit.dashboard.server import TOKEN, FakeDashboard, next_item, next_matching
 
 pytestmark = pytest.mark.timeout(15)
 
@@ -44,8 +60,40 @@ def ping(query: Ping) -> str:
     return "pong"
 
 
-def make_app(url: str, token: str = TOKEN) -> Fidem:
-    return make_fidem(definitions=[ping, instance(PydanticSerializer()), DashboardAgent(url=url, token=token)])
+@effect("hold")
+@dataclass(frozen=True, slots=True)
+class Hold(ExternalReadEffect[str]):
+    pass
+
+
+@effect_handler
+async def hold(release: Event, effect: Hold) -> str:
+    await release.wait()
+    return "released"
+
+
+@query("wait")
+@dataclass(frozen=True, slots=True)
+class Wait(Query[str]):
+    """Runs until the test sets the event of the application."""
+
+
+@query_handler
+def wait_for_release(query: Wait) -> QueryEffectful[str]:
+    return (yield Hold())
+
+
+def make_app(url: str, token: str = TOKEN, release: Event | None = None) -> Fidem:
+    return make_fidem(
+        definitions=[
+            ping,
+            wait_for_release,
+            hold,
+            instance(Event() if release is None else release),
+            instance(PydanticSerializer()),
+            DashboardAgent(url=url, token=token),
+        ],
+    )
 
 
 def expected_manifest(fidem: Fidem) -> Manifest:
@@ -230,15 +278,8 @@ class TestRequests:
         assert (reply["id"], reply["error"]["code"]) == (None, PARSE_ERROR)
 
 
-async def next_metrics(dashboard: FakeDashboard, matches: Callable[[Metrics], bool]) -> Metrics:
-    """The next snapshot that matches, skipping the others: they come every period whatever the test does."""
-    while not matches(metrics := await next_item(dashboard.metrics)):
-        pass
-    return metrics
-
-
-def has_operations(metrics: Metrics) -> bool:
-    return bool(metrics["operations"])
+def has_operations(message: Metrics | Operations) -> bool:
+    return bool(message["operations"])
 
 
 def is_full(metrics: Metrics) -> bool:
@@ -250,7 +291,7 @@ class TestMetrics:
         async with make_app(dashboard.url) as fidem:
             first = await next_item(dashboard.metrics)
             await fidem.handle(Ping())
-            changes = await next_metrics(dashboard, has_operations)
+            changes = await next_matching(dashboard.metrics, has_operations)
 
         assert (first["full"], first["operations"]) == (True, [])
         assert "duration_buckets" in first
@@ -263,13 +304,13 @@ class TestMetrics:
         async with make_app(dashboard.url) as fidem:
             await next_item(dashboard.hellos)
             await fidem.handle(Ping())
-            await next_metrics(dashboard, has_operations)
+            await next_matching(dashboard.metrics, has_operations)
             await dashboard.drop_connections()
             await next_item(dashboard.hellos)
             # The snapshots of the lost connection may still wait in the queue.
-            full = await next_metrics(dashboard, is_full)
+            full = await next_matching(dashboard.metrics, is_full)
             await fidem.handle(Ping())
-            changes = await next_metrics(dashboard, has_operations)
+            changes = await next_matching(dashboard.metrics, has_operations)
 
         assert [operation["started"] for operation in full["operations"]] == [1]
         assert [operation["started"] for operation in changes["operations"]] == [2]
@@ -300,3 +341,165 @@ class TestMetrics:
 
         assert len(hellos) == 2
         assert any(record.exc_text and "RuntimeError: metrics" in record.exc_text for record in caplog.records)
+
+
+def subscribe(topic: object, request_id: int = 20, method: str = SUBSCRIBE) -> str:
+    return dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": {"topic": topic}})
+
+
+OPERATIONS_TOPIC = {"kind": "operations"}
+
+
+class TestSubscriptions:
+    async def test_sends_full_list_then_changes(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await fidem.handle(Ping())
+
+            reply = await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            full = await next_item(dashboard.operations)
+            await fidem.handle(Ping())
+            changes = await next_item(dashboard.operations)
+
+        assert reply == {"jsonrpc": "2.0", "id": 20, "result": None}
+        assert (full["full"], [operation["id"] for operation in full["operations"]]) == (True, [1])
+        assert (changes["full"], [(operation["id"], operation["name"]) for operation in changes["operations"]]) == (
+            False,
+            [(2, "ping")],
+        )
+
+    async def test_sends_steps_of_running_operation_until_it_finishes(self, dashboard: FakeDashboard) -> None:
+        release = Event()
+        async with make_app(dashboard.url, release=release) as fidem:
+            await next_item(dashboard.hellos)
+            waiting = create_task(fidem.handle(Wait()))
+            await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            await next_matching(dashboard.operations, has_operations)
+
+            await dashboard.send(subscribe({"kind": "operation", "id": 1}))
+            full = await next_item(dashboard.operation)
+            release.set()
+            await waiting
+            final = await next_matching(dashboard.operation, is_final)
+            await sleep(METRICS_PERIOD * 5)
+
+        assert full["full"]
+        assert full["operation"]["status"] == "running"
+        assert full["steps"][0]["kind"] == "query_handler"
+        assert final["operation"]["status"] == "succeeded"
+        assert dashboard.operation.empty()
+
+    async def test_sends_final_state_of_finished_operation(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await fidem.handle(Ping())
+
+            reply = await dashboard.send(subscribe({"kind": "operation", "id": 1}))
+            final = await next_item(dashboard.operation)
+            await sleep(METRICS_PERIOD * 5)
+
+        assert reply["result"] is None
+        assert (final["full"], final["operation"]["status"]) == (True, "succeeded")
+        assert dashboard.operation.empty()
+
+    async def test_sends_full_state_again_on_repeated_subscribe(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await fidem.handle(Ping())
+
+            await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            first = await next_item(dashboard.operations)
+            await dashboard.send(subscribe(OPERATIONS_TOPIC, request_id=21))
+            second = await next_item(dashboard.operations)
+
+        assert first == second
+
+    async def test_stops_after_unsubscribe(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            await next_item(dashboard.operations)
+
+            reply = await dashboard.send(subscribe(OPERATIONS_TOPIC, request_id=21, method=UNSUBSCRIBE))
+            await fidem.handle(Ping())
+            await sleep(METRICS_PERIOD * 5)
+
+        assert reply == {"jsonrpc": "2.0", "id": 21, "result": None}
+        assert dashboard.operations.empty()
+
+    async def test_answers_unsubscribe_without_subscription(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url):
+            await next_item(dashboard.hellos)
+
+            reply = await dashboard.send(subscribe({"kind": "operation", "id": 5}, method=UNSUBSCRIBE))
+
+        assert reply["result"] is None
+
+    async def test_answers_unknown_operation_with_error(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url):
+            await next_item(dashboard.hellos)
+
+            reply = await dashboard.send(subscribe({"kind": "operation", "id": 1}))
+
+        assert reply["error"]["code"] == OPERATION_NOT_FOUND
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            None,
+            {},
+            {"topic": "operations"},
+            {"topic": {"kind": "metrics"}},
+            {"topic": {"kind": "operation"}},
+            {"topic": {"kind": "operation", "id": "1"}},
+            {"topic": {"kind": "operation", "id": True}},
+        ],
+    )
+    async def test_answers_invalid_topic_with_error(self, dashboard: FakeDashboard, params: object) -> None:
+        async with make_app(dashboard.url):
+            await next_item(dashboard.hellos)
+
+            reply = await dashboard.send(dumps({"jsonrpc": "2.0", "id": 22, "method": SUBSCRIBE, "params": params}))
+
+        assert reply["error"]["code"] == INVALID_PARAMS
+
+    async def test_forgets_subscriptions_on_reconnection(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            await next_item(dashboard.operations)
+            await dashboard.drop_connections()
+            await next_item(dashboard.hellos)
+            # The notifications of the lost connection may still wait in the queue.
+            while not dashboard.operations.empty():
+                dashboard.operations.get_nowait()
+
+            await fidem.handle(Ping())
+            await sleep(METRICS_PERIOD * 5)
+
+        assert dashboard.operations.empty()
+
+    async def test_sends_nothing_before_answer_to_hello(self) -> None:
+        async with (
+            FakeDashboard(hello_answer="none") as dashboard,
+            make_app(dashboard.url) as fidem,
+        ):
+            await next_item(dashboard.hellos)
+            reply = await dashboard.send(subscribe(OPERATIONS_TOPIC))
+            await fidem.handle(Ping())
+            await sleep(METRICS_PERIOD * 5)
+
+        assert reply["result"] is None
+        assert dashboard.operations.empty()
+
+    async def test_sends_no_feed_without_subscriptions(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url) as fidem:
+            await next_item(dashboard.hellos)
+            await fidem.handle(Ping())
+            await next_matching(dashboard.metrics, has_operations)
+
+        assert (dashboard.operations.empty(), dashboard.operation.empty()) == (True, True)
+
+
+def is_final(operation: Operation) -> bool:
+    return operation["operation"]["status"] != "running"

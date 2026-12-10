@@ -8,6 +8,11 @@ Right after the connection the agent sends `hello`. When the server has no manif
 it calls `get_manifest` before it answers `hello`. After the answer to `hello` the agent sends the notification
 `metrics` every second while the connection lives.
 
+The server subscribes to the feed of operations with `subscribe` and stops with `unsubscribe`, both answer `None`.
+Right after the answer to `subscribe` the agent sends the full state of the topic, then the changes since its
+previous notification every second with the metrics, only when there are any. The method of a notification is the
+kind of its topic. The subscriptions live with the connection, and nothing is sent before the answer to `hello`.
+
 The module needs only the standard library, so the server imports it without `websockets`.
 """
 
@@ -21,9 +26,14 @@ __all__ = [
     "INVALID_REQUEST",
     "METHOD_NOT_FOUND",
     "METRICS",
+    "OPERATION",
+    "OPERATIONS",
+    "OPERATION_NOT_FOUND",
     "PARSE_ERROR",
     "PROTOCOL_VERSION",
     "SUBPROTOCOL",
+    "SUBSCRIBE",
+    "UNSUBSCRIBE",
     "Argument",
     "Command",
     "Dependency",
@@ -45,13 +55,23 @@ __all__ = [
     "Metrics",
     "Middleware",
     "Notification",
+    "Operation",
     "OperationKind",
     "OperationMetrics",
+    "OperationStatus",
+    "OperationStep",
+    "OperationSummary",
+    "OperationTopic",
+    "Operations",
+    "OperationsTopic",
     "Query",
     "Request",
     "RequestId",
     "Response",
     "ResultFields",
+    "StepError",
+    "StepKind",
+    "SubscriptionParams",
 ]
 
 PROTOCOL_VERSION: Final = 1
@@ -64,11 +84,23 @@ GET_MANIFEST: Final = "get_manifest"
 """The server asks the agent for its manifest: no params, the result is `Manifest`."""
 METRICS: Final = "metrics"
 """The agent sends the load of the process: a notification, the params are `Metrics`."""
+SUBSCRIBE: Final = "subscribe"
+"""The server subscribes to a topic of the feed of operations: `SubscriptionParams`, the result is `None`.
+
+Subscribing again sends the full state again. An unknown operation is the error `OPERATION_NOT_FOUND`."""
+UNSUBSCRIBE: Final = "unsubscribe"
+"""The server stops a subscription: `SubscriptionParams`, the result is `None` even without the subscription."""
+OPERATIONS: Final = "operations"
+"""The agent sends the list of operations to its subscription: a notification, the params are `Operations`."""
+OPERATION: Final = "operation"
+"""The agent sends the steps of one operation to its subscription: a notification, the params are `Operation`."""
 
 PARSE_ERROR: Final = -32700
 INVALID_REQUEST: Final = -32600
 METHOD_NOT_FOUND: Final = -32601
 INVALID_PARAMS: Final = -32602
+OPERATION_NOT_FOUND: Final = -32001
+"""The operation of the topic is neither running nor among the last finished ones."""
 
 type RequestId = int | str
 type JsonObject = Mapping[str, Any]
@@ -290,3 +322,112 @@ class Metrics(TypedDict):
     """CPU time of the process: user and system time of all its threads."""
     memory_bytes: int | None
     """The resident set size of the process, `None` where `/proc` is unavailable."""
+
+
+# ── Operations ────────────────────────────────────────────
+# The agent keeps the running operations and the last 200 finished ones with their steps. An operation is the root
+# step of its tree. Times of the steps are seconds from the start of the operation by a monotonic clock.
+
+type StepKind = Literal[
+    "command_handler",
+    "query_handler",
+    "event_handler",
+    "guard",
+    "message_middleware",
+    "message_handler",
+    "transaction",
+    "effect",
+    "effect_middleware",
+    "effect_handler",
+    "dependency_open",
+    "dependency_close",
+    "event",
+]
+"""The values of `fidem.core.StepKind`, the first three are the kinds of the operations."""
+type OperationStatus = Literal["running", "succeeded", "failed", "cancelled"]
+
+
+class OperationsTopic(TypedDict):
+    """The running operations and the last finished ones, without their steps."""
+
+    kind: Literal["operations"]
+
+
+class OperationTopic(TypedDict):
+    """The steps of one operation until it finishes."""
+
+    kind: Literal["operation"]
+    id: int
+
+
+class SubscriptionParams(TypedDict):
+    """msgspec encodes the params but does not decode the union of the topics, only the agent reads them."""
+
+    topic: OperationsTopic | OperationTopic
+
+
+class StepError(TypedDict):
+    type: str
+    """`module.qualname` of the exception, builtins without the module."""
+    message: str
+    """The text of the exception, a longer one is cut at 1000 characters and ends with `…`."""
+
+
+class OperationSummary(TypedDict):
+    id: int
+    """The number of the operation in the agent, from 1 by the order of the starts."""
+    kind: OperationKind
+    name: str
+    """The name of the command or the query, of a handler of an event — `event.handler`."""
+    message_id: str
+    started_at: float
+    """Unix seconds by the clock of the agent."""
+    duration: float | None
+    """Seconds, `None` while the operation runs."""
+    status: OperationStatus
+    error_type: str | None
+    """`module.qualname` of the exception of the operation, a cancellation too."""
+    steps: int
+    """The recorded steps, the operation itself is one of them."""
+    dropped_steps: int
+    """The steps past the limit of 1000, they are not recorded."""
+
+
+class OperationStep(TypedDict):
+    index: int
+    """The number of the step in the operation by the order of the starts, the operation itself is 0."""
+    parent: int | None
+    """`None` for the operation."""
+    kind: StepKind
+    name: str
+    offset: float
+    """Seconds from the start of the operation to the start of the step."""
+    duration: float | None
+    """Seconds, `None` while the step runs."""
+    error: StepError | None
+
+
+class Operations(TypedDict):
+    """The full state of the list or its changes since the previous notification.
+
+    The changes carry the operations that started and still run and the operations that finished. A running
+    operation comes when it starts and again when it finishes, so its counters of steps lag until then.
+    """
+
+    full: bool
+    operations: Sequence[OperationSummary]
+    """By the order of the starts."""
+    dropped: int
+    """The finished operations past the last 200 that did not make it into the changes."""
+
+
+class Operation(TypedDict):
+    """The full state of an operation or its changes since the previous notification.
+
+    A changed step replaces the step with the same index. The notification with a final status is the last one.
+    """
+
+    full: bool
+    operation: OperationSummary
+    steps: Sequence[OperationStep]
+    """The changed steps, all of them in the full state, by index."""

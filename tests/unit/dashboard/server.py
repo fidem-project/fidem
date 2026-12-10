@@ -1,5 +1,5 @@
 from asyncio import Queue, timeout
-from collections.abc import MutableSet, Sequence
+from collections.abc import Callable, MutableSet, Sequence
 from http import HTTPStatus
 from json import dumps, loads
 from types import TracebackType
@@ -13,10 +13,14 @@ from fidem.ext.dashboard.protocol import (
     GET_MANIFEST,
     INVALID_PARAMS,
     METRICS,
+    OPERATION,
+    OPERATIONS,
     SUBPROTOCOL,
     HelloParams,
     Manifest,
     Metrics,
+    Operation,
+    Operations,
 )
 
 type HelloAnswer = Literal["result", "error", "none"]
@@ -32,9 +36,16 @@ async def next_item[ItemT](queue: Queue[ItemT]) -> ItemT:
         return await queue.get()
 
 
+async def next_matching[ItemT](queue: Queue[ItemT], matches: Callable[[ItemT], bool]) -> ItemT:
+    """The next item that matches, skipping the others: notifications come every period whatever the test does."""
+    while not matches(item := await next_item(queue)):
+        pass
+    return item
+
+
 class FakeDashboard:
-    """The server of the dashboard for the tests of the agent: it records hellos and metrics and asks for unknown
-    manifests.
+    """The server of the dashboard for the tests of the agent: it records hellos, metrics and the feed of operations
+    and asks for unknown manifests.
 
     It accepts only `TOKEN` and selects `subprotocol` when the agent offers it, otherwise it completes the handshake
     without a subprotocol, as a server of another version of the protocol. `hello_answer` is the answer to hello: a result, an error
@@ -55,6 +66,8 @@ class FakeDashboard:
         self.hellos: Queue[HelloParams] = Queue()
         self.manifests: Queue[Manifest] = Queue()
         self.metrics: Queue[Metrics] = Queue()
+        self.operations: Queue[Operations] = Queue()
+        self.operation: Queue[Operation] = Queue()
         self.closes: Queue[int | None] = Queue()
         """The close codes the agents sent."""
         self._replies: Queue[Any] = Queue()
@@ -117,8 +130,13 @@ class FakeDashboard:
                 await self._greet(connection)
             async for data in connection:
                 message = loads(data)
-                if message.get("method") == METRICS:
+                method = message.get("method")
+                if method == METRICS:
                     self.metrics.put_nowait(message["params"])
+                elif method == OPERATIONS:
+                    self.operations.put_nowait(message["params"])
+                elif method == OPERATION:
+                    self.operation.put_nowait(message["params"])
                 else:
                     self._replies.put_nowait(message)
         finally:

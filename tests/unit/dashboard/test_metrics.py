@@ -8,19 +8,10 @@ from fidem.core import Step, StepKind
 from fidem.ext.dashboard import metrics
 from fidem.ext.dashboard.metrics import DURATION_BUCKETS, MetricsCollector
 from fidem.ext.dashboard.protocol import Metrics, OperationMetrics
+from tests.unit.dashboard.steps import Clock, new_operation, run
 from tests.unit.operation_engine.helpers import MESSAGE_ID
 
 LAST_BUCKET = len(DURATION_BUCKETS)
-
-
-class Clock:
-    """`perf_counter` that moves only when the test moves it."""
-
-    def __init__(self) -> None:
-        self.now: float = 0.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 @pytest.fixture
@@ -28,20 +19,6 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
     monkeypatch.setattr(metrics, "perf_counter", clock)
     return clock
-
-
-def new_operation(name: str = "transfer", kind: StepKind = StepKind.COMMAND_HANDLER) -> Step:
-    return Step(kind=kind, name=name, message_id=MESSAGE_ID, parent=None)
-
-
-def run(
-    collector: MetricsCollector,
-    operation: Step | None = None,
-    error: BaseException | None = None,
-) -> None:
-    operation = new_operation() if operation is None else operation
-    collector.step_started(operation)
-    collector.step_finished(operation, error)
 
 
 def durations(*buckets: int) -> tuple[int, ...]:

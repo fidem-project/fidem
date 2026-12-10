@@ -1,5 +1,5 @@
-"""The agent connects a running `Fidem` to the server of the dashboard, gives the server the manifest of its code
-and sends it the load of the process every second.
+"""The agent connects a running `Fidem` to the server of the dashboard, gives the server the manifest of its code,
+sends it the load of the process every second and the feed of operations the server subscribes to.
 
 fidem = Fidem(
     name="wallets",
@@ -10,7 +10,7 @@ fidem = Fidem(
 """
 
 from asyncio import CancelledError, Task, create_task, get_running_loop, sleep, timeout_at, wait
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from enum import Enum, auto
 from http import HTTPStatus
 from json import dumps, loads
@@ -18,7 +18,7 @@ from logging import DEBUG, WARNING, getLogger
 from os import getpid
 from random import uniform
 from socket import gethostname
-from typing import Final
+from typing import Any, Final, Literal
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketException
@@ -36,6 +36,7 @@ from fidem.core import (
 )
 from fidem.ext.dashboard.manifest import build_manifest, manifest_hash
 from fidem.ext.dashboard.metrics import MetricsCollector
+from fidem.ext.dashboard.operations import OperationFeed
 from fidem.ext.dashboard.protocol import (
     GET_MANIFEST,
     HELLO,
@@ -43,11 +44,17 @@ from fidem.ext.dashboard.protocol import (
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
     METRICS,
+    OPERATION,
+    OPERATION_NOT_FOUND,
+    OPERATIONS,
     PARSE_ERROR,
     SUBPROTOCOL,
+    SUBSCRIBE,
+    UNSUBSCRIBE,
     ErrorResponse,
     HelloParams,
     Manifest,
+    Metrics,
     Notification,
     Request,
     RequestId,
@@ -83,9 +90,55 @@ class _HelloRejectedError(Exception):
 
 
 class _HelloAccepted(Enum):
-    """The server answered hello with a result, and the agent starts to send the metrics."""
+    """The server answered hello with a result, and the agent starts to send the streams."""
 
     SIGNAL = auto()
+
+
+type _Topic = tuple[Literal["metrics", "operations"], None] | tuple[Literal["operation"], int]
+"""The method of the notifications of a stream and the id of its operation."""
+
+
+class _Streams:
+    """The notifications of one connection: the metrics and the subscriptions of the server.
+
+    Each stream sends its full state first, then its changes or nothing, and no stream sends before the answer to
+    hello. A stream ends when its iterator does.
+    """
+
+    def __init__(self, metrics: Iterator[Metrics]) -> None:
+        self._streams: Final[dict[_Topic, Iterator[Notification[Any] | None]]] = {
+            (METRICS, None): _notifications(METRICS, metrics),
+        }
+        self._accepted: bool = False
+
+    def accept(self) -> list[Notification[Any]]:
+        """The server answered hello: the full states of the streams, from now on the streams send."""
+        self._accepted = True
+        return self.changes()
+
+    def subscribe(self, topic: _Topic, states: Iterator[Any]) -> list[Notification[Any]]:
+        """Starts or restarts the stream, its full state goes at once after hello, otherwise with the acceptance."""
+        self._streams[topic] = _notifications(topic[0], states)
+        return self._advance([topic]) if self._accepted else []
+
+    def unsubscribe(self, topic: _Topic) -> None:
+        self._streams.pop(topic, None)
+
+    def changes(self) -> list[Notification[Any]]:
+        return self._advance(tuple(self._streams))
+
+    def _advance(self, topics: Iterable[_Topic]) -> list[Notification[Any]]:
+        notifications: list[Notification[Any]] = []
+        for topic in topics:
+            try:
+                notification = next(self._streams[topic])
+            except StopIteration:
+                del self._streams[topic]
+                continue
+            if notification is not None:
+                notifications.append(notification)
+        return notifications
 
 
 class _Agent:
@@ -99,12 +152,14 @@ class _Agent:
         hello: HelloParams,
         manifest: Manifest,
         metrics: MetricsCollector,
+        feed: OperationFeed,
     ) -> None:
         self._url: str = url
         self._token: str = token
         self._hello: HelloParams = hello
         self._manifest: Manifest = manifest
         self._metrics: MetricsCollector = metrics
+        self._feed: OperationFeed = feed
         self._failures: int = 0
         """Failed connections in a row: only the first of them is a warning, and the delay doubles with each."""
 
@@ -163,55 +218,84 @@ class _Agent:
             return
 
     async def _exchange(self, websocket: ClientConnection) -> None:
-        """Answers the server and, after the answer to hello, sends a snapshot of the metrics every period.
+        """Answers the server and, after the answer to hello, sends a snapshot of the metrics and the changes of the
+        subscriptions every period.
 
         A slow send delays the next snapshot, and the changes meanwhile go with it. Waiting for a message is cut
         at the time of the next snapshot, which websockets allows without losing data.
         """
         loop = get_running_loop()
-        snapshots = self._metrics.snapshots()
+        streams = _Streams(self._metrics.snapshots())
         snapshot_at: float | None = None
         while True:
             try:
                 async with timeout_at(snapshot_at):
                     data = await websocket.recv()
             except TimeoutError:
-                await websocket.send(_encode(Notification(jsonrpc="2.0", method=METRICS, params=next(snapshots))))
+                await _send_all(websocket, streams.changes())
                 snapshot_at = loop.time() + _METRICS_PERIOD
                 continue
-            match self._reply(data):
-                case None:
-                    pass
+            match self._reply(data, streams):
                 case _HelloAccepted.SIGNAL:
-                    snapshot_at = loop.time()
-                case reply:
-                    await websocket.send(_encode(reply))
+                    await _send_all(websocket, streams.accept())
+                    snapshot_at = loop.time() + _METRICS_PERIOD
+                case messages:
+                    await _send_all(websocket, messages)
 
-    def _reply(self, data: str | bytes) -> Response[Manifest] | ErrorResponse | _HelloAccepted | None:
+    def _reply(self, data: str | bytes, streams: _Streams) -> Sequence[Mapping[str, object]] | _HelloAccepted:
+        """The messages to send in reply, a new subscription sends its full state right after the answer."""
         try:
             message = loads(data)
         except ValueError:
-            return _error(None, PARSE_ERROR, "Parse error")
+            return [_error(None, PARSE_ERROR, "Parse error")]
         match message:
             case {"jsonrpc": "2.0", "id": int() | str() as request_id, "method": str(method)}:
-                return self._call(request_id, method, message.get("params"))
+                return self._call(request_id, method, message.get("params"), streams)
             case {"jsonrpc": "2.0", "method": str()}:
                 # The agent knows no notifications yet.
-                return None
+                return []
             case {"jsonrpc": "2.0", "id": request_id, "result": _} if request_id == _HELLO_ID:
                 self._connected()
                 return _HelloAccepted.SIGNAL
             case {"jsonrpc": "2.0", "id": request_id, "error": error} if request_id == _HELLO_ID:
                 raise _HelloRejectedError(f"the server rejected hello: {error}")
             case _:
-                return _error(None, INVALID_REQUEST, "Invalid Request")
+                return [_error(None, INVALID_REQUEST, "Invalid Request")]
 
-    def _call(self, request_id: RequestId, method: str, params: JsonValue) -> Response[Manifest] | ErrorResponse:
-        if method != GET_MANIFEST:
-            return _error(request_id, METHOD_NOT_FOUND, "Method not found")
-        if params:
-            return _error(request_id, INVALID_PARAMS, "Invalid params: get_manifest takes none")
-        return Response(jsonrpc="2.0", id=request_id, result=self._manifest)
+    def _call(
+        self,
+        request_id: RequestId,
+        method: str,
+        params: JsonValue,
+        streams: _Streams,
+    ) -> Sequence[Mapping[str, object]]:
+        if method == GET_MANIFEST:
+            if params:
+                return [_error(request_id, INVALID_PARAMS, "Invalid params: get_manifest takes none")]
+            return [Response(jsonrpc="2.0", id=request_id, result=self._manifest)]
+        if method in {SUBSCRIBE, UNSUBSCRIBE}:
+            return self._subscription(request_id, method, params, streams)
+        return [_error(request_id, METHOD_NOT_FOUND, "Method not found")]
+
+    def _subscription(
+        self,
+        request_id: RequestId,
+        method: str,
+        params: JsonValue,
+        streams: _Streams,
+    ) -> Sequence[Mapping[str, object]]:
+        topic = _topic(params)
+        if topic is None:
+            return [_error(request_id, INVALID_PARAMS, f"Invalid params: {method} takes a topic of operations")]
+        reply = Response(jsonrpc="2.0", id=request_id, result=None)
+        if method == UNSUBSCRIBE:
+            streams.unsubscribe(topic)
+            return [reply]
+        _, operation_id = topic
+        states = self._feed.operations() if operation_id is None else self._feed.operation(operation_id)
+        if states is None:
+            return [_error(request_id, OPERATION_NOT_FOUND, "Operation not found")]
+        return [reply, *streams.subscribe(topic, states)]
 
     def _connected(self) -> None:
         _logger.info("Connected to the dashboard %s", self._url)
@@ -249,8 +333,9 @@ class DashboardAgent(Bundle):
             manifest_hash=manifest_hash(manifest),
         )
         metrics = MetricsCollector()
-        agent = _Agent(url=self._url, token=self._token, hello=hello, manifest=manifest, metrics=metrics)
-        with environment.observe(metrics):
+        feed = OperationFeed()
+        agent = _Agent(url=self._url, token=self._token, hello=hello, manifest=manifest, metrics=metrics, feed=feed)
+        with environment.observe(metrics), environment.observe(feed):
             loop_lag = create_task(metrics.watch_loop_lag(), name=f"{AGENT_NAME}.loop_lag")
             task = create_task(agent.run(), name=AGENT_NAME)
             try:
@@ -272,6 +357,27 @@ def _delay(failures: int) -> float:
     # Ten doublings pass the maximum, and a bounded power does not overflow a float after a day without the server.
     delay = min(_MIN_DELAY * 2 ** min(failures - 1, 10), _MAX_DELAY)
     return delay * uniform(0.5, 1)  # noqa: S311 - jitter needs no cryptographic strength
+
+
+def _topic(params: JsonValue) -> _Topic | None:
+    """The topic of `SubscriptionParams`, `None` for invalid params."""
+    match params:
+        case {"topic": {"kind": "operations"}}:
+            return (OPERATIONS, None)
+        case {"topic": {"kind": "operation", "id": int(operation_id)}} if not isinstance(operation_id, bool):
+            return (OPERATION, operation_id)
+        case _:
+            return None
+
+
+def _notifications[ParamsT](method: str, states: Iterator[ParamsT | None]) -> Iterator[Notification[ParamsT] | None]:
+    for params in states:
+        yield None if params is None else Notification(jsonrpc="2.0", method=method, params=params)
+
+
+async def _send_all(websocket: ClientConnection, messages: Iterable[Mapping[str, object]]) -> None:
+    for message in messages:
+        await websocket.send(_encode(message))
 
 
 def _error(request_id: RequestId | None, code: int, message: str) -> ErrorResponse:

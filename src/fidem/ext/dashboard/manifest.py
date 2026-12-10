@@ -49,6 +49,7 @@ from fidem.ext.dashboard.protocol import (
 __all__ = [
     "build_manifest",
     "manifest_hash",
+    "object_path",
 ]
 
 _UNION_ORIGINS: Final[Collection[object]] = (UnionType, Union)  # pyright: ignore[reportDeprecated] - `Optional[X]` has the origin `Union` before Python 3.14
@@ -265,7 +266,7 @@ def _dependency(dependency: DependencyModel) -> Dependency:
 
 def _function(function: BoundFunction) -> Function:
     return Function(
-        path=_path(function.function),
+        path=object_path(function.function),
         doc=_doc(function.function),
         arguments=[
             Argument(parameter=argument.parameter, dependency=argument.key.name) for argument in function.arguments
@@ -315,14 +316,14 @@ def _type_name(type_: object) -> str:
     if isinstance(type_, list):
         # The parameters of `Callable`.
         return f"[{', '.join(_type_name(argument) for argument in type_)}]"
-    return _path(type_)
+    return object_path(type_)
 
 
-def _path(declared: object) -> str:
+def object_path(declared: object) -> str:
     """`module.qualname`, builtins without the module, an object without a name by its class."""
     name = getattr(declared, "__qualname__", None) or getattr(declared, "__name__", None)
     if not isinstance(name, str):
-        return _path(type(declared))
+        return object_path(type(declared))
     module = getattr(declared, "__module__", None)
     if module is None or module == "builtins":
         return name
