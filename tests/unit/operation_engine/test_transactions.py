@@ -264,3 +264,18 @@ class TestTransactions:
             transaction_type(function)  # pyright: ignore[reportArgumentType] - checks a wrong function
 
         assert exc_info.value.args == (function,)
+
+
+class TestTransactionNames:
+    @pytest.mark.parametrize(
+        argnames=("transaction", "name"),
+        argvalues=[
+            (read_transaction, "tests.transactions.read_transaction"),
+            (write_transaction, "tests.transactions.write_transaction"),
+            (IMPLICIT_READ_TRANSACTION, "fidem.core.transactions.implicit_read"),
+            (IMPLICIT_WRITE_TRANSACTION, "fidem.core.transactions.implicit_write"),
+        ],
+        ids=["read", "write", "implicit_read", "implicit_write"],
+    )
+    def test_names_transaction_with_full_name_of_its_function(self, transaction: AnyTransaction, name: str) -> None:
+        assert transaction.name == name

@@ -47,6 +47,10 @@ class ReadTransaction(Generic[_ParamsT, _ResultT_co]):  # noqa: UP046 - type par
     def __post_init__(self) -> None:
         check_generator_function(self.function)
 
+    @property
+    def name(self) -> str:
+        return _full_name(self.function)
+
     def __call__(self, *args: _ParamsT.args, **kwargs: _ParamsT.kwargs) -> "ReadTransactionEffect[_ResultT_co]":
         return ReadTransactionEffect(transaction=self, args=args, kwargs=kwargs)
 
@@ -63,6 +67,10 @@ class WriteTransaction(Generic[_ParamsT, _ResultT_co, _EventT_co]):
 
     def __post_init__(self) -> None:
         check_generator_function(self.function)
+
+    @property
+    def name(self) -> str:
+        return _full_name(self.function)
 
     def __call__(
         self,
@@ -89,17 +97,23 @@ class WriteTransactionEffect(ControlEffect[_ResultT_co], Generic[_ResultT_co, _E
 type AnyTransaction = ReadTransaction[..., Any] | WriteTransaction[..., Any, Any]
 
 
-def _read_effect[ResultT](effect: DatabaseReadEffect[ResultT]) -> ReadTransactionEffectful[ResultT]:
+def _full_name(function: Callable[..., object]) -> str:
+    """Names a transaction after its function, the module makes the name unique without registering transactions."""
+    return f"{function.__module__}.{function.__qualname__}"
+
+
+# Named without `_`, because the names of the functions name the implicit transactions.
+def implicit_read[ResultT](effect: DatabaseReadEffect[ResultT]) -> ReadTransactionEffectful[ResultT]:
     return (yield from effect)
 
 
-def _write_effect[ResultT](effect: DatabaseEffect[ResultT]) -> WriteTransactionEffectful[ResultT]:
+def implicit_write[ResultT](effect: DatabaseEffect[ResultT]) -> WriteTransactionEffectful[ResultT]:
     return (yield from effect)
 
 
-IMPLICIT_READ_TRANSACTION: Final = ReadTransaction(_read_effect)
+IMPLICIT_READ_TRANSACTION: Final = ReadTransaction(implicit_read)
 """The transaction of a database read outside an explicit transaction, as if the read were called in it."""
-IMPLICIT_WRITE_TRANSACTION: Final = WriteTransaction(_write_effect)
+IMPLICIT_WRITE_TRANSACTION: Final = WriteTransaction(implicit_write)
 """The transaction of a database write outside an explicit transaction, as if the write were called in it."""
 
 
