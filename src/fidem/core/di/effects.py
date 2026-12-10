@@ -51,6 +51,7 @@ __all__ = [
     "DependencyFactory",
     "DependencyLifetimeError",
     "DependencyModel",
+    "DependencyStepRunner",
     "EffectDependencyContainer",
     "EffectDependencyDef",
     "EffectDependencyLifetime",
@@ -158,6 +159,14 @@ class EffectProvider(Provider):
         )
 
 
+type DependencyStepRunner = Callable[[DependencyName, Callable[[], Awaitable[object]]], Awaitable[object]]
+"""Runs the opening or the closing of one dependency, the environment runs it as a step of the operation."""
+
+
+async def _run_without_step(_name: DependencyName, run: Callable[[], Awaitable[object]]) -> object:
+    return await run()
+
+
 class ScopeClosedError(Error):
     def __init__(self, key: DependencyKey) -> None:
         super().__init__(key)
@@ -176,8 +185,15 @@ async def _exit_context_manager(
 class Scope:
     """Dependencies of one application, message, transaction or effect, closes them on exit."""
 
-    def __init__(self, dependencies: MutableMapping[DependencyKey, object]) -> None:
+    def __init__(
+        self,
+        dependencies: MutableMapping[DependencyKey, object],
+        *,
+        close_step: DependencyStepRunner = _run_without_step,
+    ) -> None:
+        """`close_step` runs the closing of each dependency: a scope closes where it was made."""
         self._dependencies: MutableMapping[DependencyKey, object] = dependencies
+        self._close_step: DependencyStepRunner = close_step
         self._context_managers: MutableMapping[DependencyKey, AbstractAsyncContextManager[object]] = {}
         self._is_closed: bool = False
         self._lock: Lock | None = None
@@ -206,11 +222,16 @@ class Scope:
         self,
         key: DependencyKey,
         open_dependency: Callable[[], AbstractAsyncContextManager[object]],
+        *,
+        open_step: DependencyStepRunner = _run_without_step,
     ) -> None:
-        """Enters the context manager of the dependency and keeps the dependency until the scope closes."""
+        """Enters the context manager of the dependency and keeps the dependency until the scope closes.
+
+        `open_step` runs the entering: unlike the closing, it runs where the dependency is needed first.
+        """
         self._check_open(key)
         context_manager = open_dependency()
-        dependency = await context_manager.__aenter__()
+        dependency = await open_step(key.name, context_manager.__aenter__)
         if self._is_closed:
             # Nobody would close a dependency entered after its scope had been closed.
             error = ScopeClosedError(key)
@@ -223,6 +244,8 @@ class Scope:
         self,
         key: DependencyKey,
         open_dependency: Callable[[], AbstractAsyncContextManager[object]],
+        *,
+        open_step: DependencyStepRunner,
     ) -> None:
         """Enters the dependency unless the scope has it, concurrent calls enter it once."""
         # A closed scope keeps its closed dependencies, a call after the scope must not get them.
@@ -234,16 +257,16 @@ class Scope:
             self._lock = Lock()
         async with self._lock:
             if key not in self._dependencies:
-                await self.enter(key, open_dependency)
+                await self.enter(key, open_dependency, open_step=open_step)
 
     async def close(self, exc: BaseException | None) -> None:
         """Closes the dependencies in the reverse order and raises the closing errors."""
         self._is_closed = True
         if self._context_managers:
             errors: MutableSequence[BaseException] = []
-            for context_manager in reversed(tuple(self._context_managers.values())):
+            for key, context_manager in reversed(tuple(self._context_managers.items())):
                 try:
-                    await _exit_context_manager(context_manager, exc)
+                    await self._close_step(key.name, partial(_exit_context_manager, context_manager, exc))
                 except BaseException as close_exc:  # noqa: BLE001 - the remaining dependencies must be closed too
                     errors.append(close_exc)
             self._context_managers.clear()
@@ -298,13 +321,13 @@ class _EffectResolutionStep:
     provider: EffectProvider
     arguments: Sequence[_ScopedDependencyArgument]
 
-    async def run(self, scopes: Scopes) -> None:
+    async def run(self, scopes: Scopes, *, open_step: DependencyStepRunner = _run_without_step) -> None:
         scope = scopes[self.provider.lifetime]
         open_dependency = partial(self._open, scopes)
         if self.provider.lifetime in self._SHARED_LIFETIMES:
-            await scope.enter_once(self.provider.key, open_dependency)
+            await scope.enter_once(self.provider.key, open_dependency, open_step=open_step)
         else:
-            await scope.enter(self.provider.key, open_dependency)
+            await scope.enter(self.provider.key, open_dependency, open_step=open_step)
 
     def _open(self, scopes: Scopes) -> AbstractAsyncContextManager[object]:
         return self.provider.open(**_get_scoped_arguments(self.arguments, scopes))
@@ -316,9 +339,10 @@ class PreparedEffectHandler:
     steps: Sequence[_EffectResolutionStep]
     arguments: Sequence[_ScopedDependencyArgument]
 
-    async def resolve(self, scopes: Scopes) -> None:
+    async def resolve(self, scopes: Scopes, *, open_step: DependencyStepRunner = _run_without_step) -> None:
+        """Enters the dependencies of the handler, `open_step` runs each entering that opens a dependency."""
         for step in self.steps:
-            await step.run(scopes)
+            await step.run(scopes, open_step=open_step)
 
     async def call(self, scopes: Scopes) -> object:
         return await self.handler(**_get_scoped_arguments(self.arguments, scopes))
@@ -450,16 +474,30 @@ class EffectDependencyContainer:
                 raise TransactionDependencyAccessError(argument.consumer, argument.key)
 
     @staticmethod
-    def make_message_scope(message: Message[Any], message_id: MessageId) -> Scope:
-        return Scope(make_message_dependencies(message, message_id))
+    def make_message_scope(
+        message: Message[Any],
+        message_id: MessageId,
+        *,
+        close_step: DependencyStepRunner = _run_without_step,
+    ) -> Scope:
+        return Scope(make_message_dependencies(message, message_id), close_step=close_step)
 
     @staticmethod
-    def make_transaction_scope(transaction_context: TransactionContext) -> Scope:
-        return Scope({TRANSACTION_CONTEXT_KEY: transaction_context})
+    def make_transaction_scope(
+        transaction_context: TransactionContext,
+        *,
+        close_step: DependencyStepRunner = _run_without_step,
+    ) -> Scope:
+        return Scope({TRANSACTION_CONTEXT_KEY: transaction_context}, close_step=close_step)
 
     @staticmethod
-    def make_effect_scope(effect: Effect[Any], effect_id: EffectId) -> Scope:
-        return Scope({EFFECT_KEY: effect, EFFECT_ID_KEY: effect_id})
+    def make_effect_scope(
+        effect: Effect[Any],
+        effect_id: EffectId,
+        *,
+        close_step: DependencyStepRunner = _run_without_step,
+    ) -> Scope:
+        return Scope({EFFECT_KEY: effect, EFFECT_ID_KEY: effect_id}, close_step=close_step)
 
     async def start(self) -> Scope:
         """Resolves application dependencies, each one as soon as its dependencies are resolved."""

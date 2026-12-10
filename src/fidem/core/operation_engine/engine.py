@@ -505,7 +505,7 @@ def _run_middleware(
     )
     return (
         yield RunStepInstruction(
-            kind=StepKind.MIDDLEWARE,
+            kind=StepKind.MESSAGE_MIDDLEWARE,
             name=middleware.name,
             plan=_run(middleware.middleware.call(execution.values), planner),
         )
@@ -519,7 +519,7 @@ def _run_handler[MessageDefT: _AnyMessageDef](
     """Runs the handler as a step named like the operation."""
     return (
         yield RunStepInstruction(
-            kind=StepKind.HANDLER,
+            kind=StepKind.MESSAGE_HANDLER,
             name=prepared_message.operation_name,
             plan=_plan_handler(prepared_message, execution),
         )

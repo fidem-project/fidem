@@ -79,7 +79,7 @@ class TestCounters:
     def test_counts_only_operations_and_not_steps_inside_them(self, clock: Clock) -> None:
         collector = MetricsCollector()
         operation = new_operation()
-        handler = Step(kind=StepKind.HANDLER, name="transfer", message_id=MESSAGE_ID, parent=operation)
+        handler = Step(kind=StepKind.MESSAGE_HANDLER, name="transfer", message_id=MESSAGE_ID, parent=operation)
         collector.step_started(operation)
         collector.step_started(handler)
         collector.step_finished(handler, ValueError("caught"))

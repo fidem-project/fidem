@@ -59,10 +59,14 @@ class StepKind(StrEnum):
     EVENT_HANDLER = "event_handler"
     # The steps inside an operation.
     GUARD = "guard"
-    MIDDLEWARE = "middleware"
-    HANDLER = "handler"
+    MESSAGE_MIDDLEWARE = "message_middleware"
+    MESSAGE_HANDLER = "message_handler"
     TRANSACTION = "transaction"
     EFFECT = "effect"
+    EFFECT_MIDDLEWARE = "effect_middleware"
+    EFFECT_HANDLER = "effect_handler"
+    DEPENDENCY_OPEN = "dependency_open"
+    DEPENDENCY_CLOSE = "dependency_close"
     EVENT = "event"
 
 
