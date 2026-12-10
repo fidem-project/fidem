@@ -3,15 +3,16 @@
 from asyncio import CancelledError, sleep
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from mmap import PAGESIZE
 from pathlib import Path
 from time import monotonic, perf_counter, process_time
 from typing import Final, override
 
-from fidem.core import OperationObserver, Step, StepKind
+from fidem.core import OperationObserver, Step
 from fidem.ext.dashboard import protocol
+from fidem.ext.dashboard.operations import operation_kind
 
 __all__ = [
     "DURATION_BUCKETS",
@@ -31,13 +32,6 @@ _STATM: Final = Path("/proc/self/statm")
 
 type _OperationKey = tuple[protocol.OperationKind, str]
 """The name alone is ambiguous: a command may be named like a handler of an event, `event.handler`."""
-
-_OPERATION_KINDS: Final[Mapping[StepKind, protocol.OperationKind]] = {
-    StepKind.COMMAND_HANDLER: "command_handler",
-    StepKind.QUERY_HANDLER: "query_handler",
-    StepKind.EVENT_HANDLER: "event_handler",
-}
-"""The kinds of the root steps, the operations."""
 
 
 def _no_durations() -> list[int]:
@@ -135,7 +129,7 @@ def _operation_key(step: Step) -> _OperationKey | None:
     """The key of the counters of an operation, `None` for the steps inside it: only the operations are counted."""
     if step.parent is not None:
         return None
-    return _OPERATION_KINDS[step.kind], step.name
+    return operation_kind(step.kind), step.name
 
 
 def _operation_metrics(key: _OperationKey, counters: _Counters) -> protocol.OperationMetrics:
