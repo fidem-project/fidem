@@ -53,11 +53,11 @@ from fidem.core.environment import (
     EnvironmentAlreadyStartedError,
     EnvironmentImpl,
     EnvironmentNotStartedError,
-    Operation,
-    OperationKind,
     OperationObserver,
+    Step,
 )
 from fidem.core.errors import (
+    DefinitionError,
     Error,
 )
 from fidem.core.guards import (
@@ -123,6 +123,7 @@ from fidem.core.operation_engine.errors import (
 from fidem.core.operation_engine.instructions import (
     EffectCall,
     OperationEngine,
+    StepKind,
 )
 from fidem.core.operation_engine.model import (
     EventModel,
@@ -186,6 +187,7 @@ __all__ = [
     "DatabaseEffect",
     "DatabaseReadEffect",
     "DatabaseWriteEffect",
+    "DefinitionError",
     "DependencyArgument",
     "DependencyCycleError",
     "DependencyFactory",
@@ -256,11 +258,9 @@ __all__ = [
     "MissingGuardInputError",
     "NewUuidEffect",
     "NowEffect",
-    "Operation",
     "OperationEngine",
     "OperationEngineImpl",
     "OperationEngineModel",
-    "OperationKind",
     "OperationObserver",
     "OutboxDispatcherOptions",
     "Proceed",
@@ -284,6 +284,8 @@ __all__ = [
     "StagedEffectful",
     "StagedEventHandlerDef",
     "StagedHandler",
+    "Step",
+    "StepKind",
     "TransactionContext",
     "TransactionDependencyAccessError",
     "UnresolvedAnnotationError",

@@ -3,14 +3,14 @@
 from asyncio import CancelledError, sleep
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from mmap import PAGESIZE
 from pathlib import Path
 from time import monotonic, perf_counter, process_time
 from typing import Final, override
 
-from fidem.core import Operation, OperationKind, OperationObserver
+from fidem.core import OperationObserver, Step, StepKind
 from fidem.ext.dashboard import protocol
 
 __all__ = [
@@ -29,8 +29,15 @@ _LOOP_LAG_PERIOD: Final = 0.25
 _STATM: Final = Path("/proc/self/statm")
 """Linux gives the resident set size in pages as the second field."""
 
-type _OperationKey = tuple[OperationKind, str]
+type _OperationKey = tuple[protocol.OperationKind, str]
 """The name alone is ambiguous: a command may be named like a handler of an event, `event.handler`."""
+
+_OPERATION_KINDS: Final[Mapping[StepKind, protocol.OperationKind]] = {
+    StepKind.COMMAND_HANDLER: "command_handler",
+    StepKind.QUERY_HANDLER: "query_handler",
+    StepKind.EVENT_HANDLER: "event_handler",
+}
+"""The kinds of the root steps, the operations."""
 
 
 def _no_durations() -> list[int]:
@@ -60,19 +67,24 @@ class MetricsCollector(OperationObserver):
     def __init__(self) -> None:
         self._created_at: Final[float] = monotonic()
         self._operations: Final[defaultdict[_OperationKey, _Counters]] = defaultdict(_Counters)
-        self._starts: Final[dict[Operation, float]] = {}
+        self._starts: Final[dict[Step, float]] = {}
         self._loop_lag_max: float = 0.0
 
     @override
-    def operation_started(self, operation: Operation) -> None:
-        counters = self._operations[operation.kind, operation.name]
-        counters.started += 1
-        self._starts[operation] = perf_counter()
+    def step_started(self, step: Step) -> None:
+        key = _operation_key(step)
+        if key is None:
+            return
+        self._operations[key].started += 1
+        self._starts[step] = perf_counter()
 
     @override
-    def operation_finished(self, operation: Operation, error: BaseException | None) -> None:
-        duration = perf_counter() - self._starts.pop(operation)
-        counters = self._operations[operation.kind, operation.name]
+    def step_finished(self, step: Step, error: BaseException | None) -> None:
+        key = _operation_key(step)
+        if key is None:
+            return
+        duration = perf_counter() - self._starts.pop(step)
+        counters = self._operations[key]
         match error:
             case None:
                 counters.succeeded += 1
@@ -119,11 +131,18 @@ class MetricsCollector(OperationObserver):
             full = False
 
 
+def _operation_key(step: Step) -> _OperationKey | None:
+    """The key of the counters of an operation, `None` for the steps inside it: only the operations are counted."""
+    if step.parent is not None:
+        return None
+    return _OPERATION_KINDS[step.kind], step.name
+
+
 def _operation_metrics(key: _OperationKey, counters: _Counters) -> protocol.OperationMetrics:
     kind, name = key
     return protocol.OperationMetrics(
         name=name,
-        kind=kind.value,
+        kind=kind,
         started=counters.started,
         succeeded=counters.succeeded,
         failed=counters.failed,

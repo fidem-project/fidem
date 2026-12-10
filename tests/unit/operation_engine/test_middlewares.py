@@ -239,27 +239,30 @@ class TestMessageMiddlewares:
         assert exc_info.value.args == (effect,)
         assert is_middleware_closed
 
-    def test_throws_unsupported_effect_error_of_effect_handler_through_handler_into_middleware(self) -> None:
+    def test_does_not_throw_definition_error_of_effect_handler_into_handler_or_middleware(self) -> None:
         def middleware() -> MessageMiddlewareEffectful[str]:
             try:
                 yield from Proceed()
-            except UnsupportedEffectError as exc:
-                return f"caught {exc.args == (effect,)}"
+            except UnsupportedEffectError:
+                return "caught by middleware"
             return "unreachable"
 
         def handler() -> Effectful[str, Effect[Any]]:
-            yield from TestInternalEffect()
+            try:
+                yield from TestInternalEffect()
+            except UnsupportedEffectError:
+                return "caught by handler"
             return "unreachable"
 
-        effect = TestControlEffect()
+        error = UnsupportedEffectError(TestControlEffect())
         engine = make_engine(handler, middleware_defs=[MiddlewareDef("test", middleware)])
         execution_plan = engine.handle(TestCommand(), MESSAGE_ID)
         execution_plan.send(None)
 
-        with pytest.raises(StopIteration) as exc_info:
-            execution_plan.throw(UnsupportedEffectError(effect))
+        with pytest.raises(UnsupportedEffectError) as exc_info:
+            execution_plan.throw(error)
 
-        assert exc_info.value.value == "caught True"
+        assert exc_info.value is error
 
     def test_raises_unsupported_effect_error_when_transaction_of_middleware_yields_proceed(self) -> None:
         @WriteTransaction

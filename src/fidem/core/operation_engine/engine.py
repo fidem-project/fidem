@@ -18,8 +18,18 @@ from fidem.core.effects import (
     ExternalWriteEffect,
     InternalEffect,
 )
+from fidem.core.errors import DefinitionError
 from fidem.core.guards import GuardContainer, GuardDef, GuardInputDef, GuardResolutionStep, GuardValues
-from fidem.core.messages import QUERY_EFFECT_TYPES, Command, Event, EventHandlerName, Message, MessageId, Query
+from fidem.core.messages import (
+    QUERY_EFFECT_TYPES,
+    Command,
+    Event,
+    EventHandlerName,
+    Message,
+    MessageId,
+    MessageName,
+    Query,
+)
 from fidem.core.middlewares import MiddlewareDef, check_middleware_defs, select_middleware_defs
 from fidem.core.operation_engine.definitions import (
     AnyEventHandlerDef,
@@ -53,9 +63,17 @@ from fidem.core.operation_engine.instructions import (
     ExecutionPlan,
     Instruction,
     OperationEngine,
+    RunStepInstruction,
     RunTransactionInstruction,
+    StepKind,
 )
-from fidem.core.operation_engine.model import EventModel, HandlerModel, MiddlewareModel, OperationEngineModel
+from fidem.core.operation_engine.model import (
+    EventModel,
+    HandlerModel,
+    MiddlewareModel,
+    OperationEngineModel,
+    event_handler_operation_name,
+)
 from fidem.core.outbox import OutboxEvent, WriteOutboxEffect
 from fidem.core.transactions import (
     IMPLICIT_READ_TRANSACTION,
@@ -70,19 +88,15 @@ __all__ = [
 ]
 
 
-class _EngineError(Exception):
-    """Carries an error of the engine past the handlers and the middlewares to the caller."""
-
-    def __init__(self, error: Exception) -> None:
-        super().__init__(error)
-        self.error: Final[Exception] = error
-
-
 @dataclass(frozen=True, slots=True)
 class _PreparedGuard:
     step: GuardResolutionStep
     stream: str
     """Names the stream of the ids of the guard effects."""
+
+    @property
+    def name(self) -> str:
+        return self.step.provider.key.name
 
 
 type _AnyMessageDef = MessageDef[Any] | AnyEventHandlerDef
@@ -91,6 +105,8 @@ type _AnyMessageDef = MessageDef[Any] | AnyEventHandlerDef
 @dataclass(frozen=True, slots=True)
 class _PreparedMessage[MessageDefT: _AnyMessageDef]:
     message_def: MessageDefT
+    operation_name: str
+    """Names the step of the handler, like the operation: `transfer`, `order_paid.notify`."""
     guards: Sequence[_PreparedGuard]
     """Guards of the middlewares and the handler, each one after its guards."""
     middlewares: Sequence[MiddlewareModel]
@@ -155,13 +171,13 @@ class _EffectPlanner:
 
     def plan(self, effect: Effect[Any] | Event) -> Iterable[Instruction[Any]]:
         if isinstance(effect, Event):
-            self._publish(effect)
-            # A buffered event needs no instruction, so the effectful gets `None` at once.
-            return ()
+            # A buffered event needs no work, its step only shows the publication.
+            return RunStepInstruction(kind=StepKind.EVENT, name=self._publish(effect), plan=_run_nothing())
         if isinstance(effect, Proceed) and self.proceed is not None:
+            # An attempt is the step of the next middleware or of the handler.
             return self.proceed()
         if not isinstance(effect, self.allowed_effect_types):
-            raise _EngineError(UnsupportedEffectError(effect))
+            raise UnsupportedEffectError(effect)
         if isinstance(effect, DatabaseEffect) and not self.in_transaction:
             # A database effect outside a transaction runs as if the effectful called a transaction of this effect.
             return self.plan(_call_in_implicit_transaction(effect))
@@ -178,7 +194,7 @@ class _EffectPlanner:
                 transaction=effect.transaction,
                 plan=_run_transaction(effect, self.for_transaction(effect.transaction)),
             )
-        raise _EngineError(UnsupportedEffectError(effect))
+        raise UnsupportedEffectError(effect)
 
     def for_transaction(self, transaction: AnyTransaction) -> Self:
         """Plans the effects of the transaction, their ids continue the ids of the effects around it."""
@@ -191,13 +207,14 @@ class _EffectPlanner:
             proceed=None,
         )
 
-    def _publish(self, event: Event) -> None:
+    def _publish(self, event: Event) -> MessageName:
+        """Buffers the event for the outbox and returns its name."""
         event_types = self.publication.event_types
         if not isinstance(event, event_types):
-            raise _EngineError(UnsupportedEventError(event, event_types))
+            raise UnsupportedEventError(event, event_types)
         prepared_event = self.execution.declared_events.get(type(event))
         if prepared_event is None:
-            raise _EngineError(EventNotDefinedError(type(event)))
+            raise EventNotDefinedError(type(event))
         event_def = prepared_event.event_def
         event_id = self.generate_effect_id()
         if event_def.handler_defs:
@@ -211,6 +228,11 @@ class _EffectPlanner:
                     event=event,
                 )
             )
+        return event_def.name
+
+
+def _run_nothing() -> ExecutionPlan[None]:
+    yield from ()
 
 
 def _call_in_implicit_transaction(
@@ -246,7 +268,12 @@ class OperationEngineImpl(OperationEngine):
             event_def.event_type: self._prepare_event(event_def, middleware_defs) for event_def in event_defs
         }
         self._type_to_message: Mapping[type[Message[Any]], _PreparedMessage[MessageDef[Any]]] = {
-            message_def.message_type: self._prepare_message(message_def.message_type, message_def, middleware_defs)
+            message_def.message_type: self._prepare_message(
+                message_type=message_def.message_type,
+                message_def=message_def,
+                operation_name=message_def.name,
+                default_middleware_defs=middleware_defs,
+            )
             for message_def in message_defs
         }
         self._model: OperationEngineModel = self._make_model(middleware_defs)
@@ -286,6 +313,7 @@ class OperationEngineImpl(OperationEngine):
         self,
         message_type: type[Message[Any]],
         message_def: MessageDefT,
+        operation_name: str,
         default_middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]],
     ) -> _PreparedMessage[MessageDefT]:
         middleware_defs = select_middleware_defs(message_def.middleware_defs, default_middleware_defs)
@@ -301,6 +329,7 @@ class OperationEngineImpl(OperationEngine):
         )
         return _PreparedMessage(
             message_def=message_def,
+            operation_name=operation_name,
             guards=tuple(
                 _PreparedGuard(step=step, stream=guard_stream(step.provider.key.name)) for step in guards.steps
             ),
@@ -321,7 +350,12 @@ class OperationEngineImpl(OperationEngine):
         return _PreparedEvent(
             event_def=event_def,
             handlers={
-                handler_def.name: self._prepare_message(event_def.event_type, handler_def, middleware_defs)
+                handler_def.name: self._prepare_message(
+                    message_type=event_def.event_type,
+                    message_def=handler_def,
+                    operation_name=event_handler_operation_name(event_def.name, handler_def.name),
+                    default_middleware_defs=middleware_defs,
+                )
                 for handler_def in event_def.handler_defs
             },
         )
@@ -395,10 +429,7 @@ class OperationEngineImpl(OperationEngine):
         if not isinstance(message_def, QueryDef) and message_def.execution_mode != ExecutionMode.EPHEMERAL:
             raise NotImplementedError(f"Execution mode {message_def.execution_mode} is not implemented yet")
         execution = self._make_execution(message, message_id, key_to_input)
-        try:
-            return (yield from _run_chain(prepared_message, execution))
-        except _EngineError as exc:
-            raise exc.error.with_traceback(exc.__traceback__) from None
+        return (yield from _run_chain(prepared_message, execution))
 
     def _make_execution(
         self,
@@ -438,7 +469,7 @@ def _run_chain[MessageDefT: _AnyMessageDef](
     prepared_message: _PreparedMessage[MessageDefT],
     execution: _Execution,
 ) -> ExecutionPlan[Any]:
-    """Runs the guards, then the middlewares from the outer one, then the handler."""
+    """Runs the guards, then the middlewares from the outer one, then the handler, each one as a step."""
     yield from _run_guards(prepared_message.guards, execution)
     run_inner: Callable[[], ExecutionPlan[Any]] = partial(_run_handler, prepared_message, execution)
     for middleware in reversed(prepared_message.middlewares):
@@ -454,7 +485,11 @@ def _run_guards(guards: Sequence[_PreparedGuard], execution: _Execution) -> Exec
             allowed_effect_types=QUERY_EFFECT_TYPES,
             generate_effect_id=execution.effect_ids(guard.stream),
         )
-        yield from _run(guard.step.run(execution.values), planner)
+        yield RunStepInstruction(
+            kind=StepKind.GUARD,
+            name=guard.name,
+            plan=_run(guard.step.run(execution.values), planner),
+        )
 
 
 def _run_middleware(
@@ -468,10 +503,30 @@ def _run_middleware(
         generate_effect_id=execution.effect_ids(middleware_stream(middleware.name)),
         proceed=run_inner,
     )
-    return (yield from _run(middleware.middleware.call(execution.values), planner))
+    return (
+        yield RunStepInstruction(
+            kind=StepKind.MIDDLEWARE,
+            name=middleware.name,
+            plan=_run(middleware.middleware.call(execution.values), planner),
+        )
+    )
 
 
 def _run_handler[MessageDefT: _AnyMessageDef](
+    prepared_message: _PreparedMessage[MessageDefT],
+    execution: _Execution,
+) -> ExecutionPlan[Any]:
+    """Runs the handler as a step named like the operation."""
+    return (
+        yield RunStepInstruction(
+            kind=StepKind.HANDLER,
+            name=prepared_message.operation_name,
+            plan=_plan_handler(prepared_message, execution),
+        )
+    )
+
+
+def _plan_handler[MessageDefT: _AnyMessageDef](
     prepared_message: _PreparedMessage[MessageDefT],
     execution: _Execution,
 ) -> ExecutionPlan[Any]:
@@ -539,7 +594,7 @@ def _run_atomic_handler(
     if isinstance(write, ExternalWriteEffect):
         write_planner = replace(read_planner, allowed_effect_types=_ANY_EFFECT_TYPES)
         return (yield from write_planner.plan(write))
-    raise _EngineError(UnsupportedAtomicResultError(write))
+    raise UnsupportedAtomicResultError(write)
 
 
 def _run_writing_events[ResultT](
@@ -575,7 +630,7 @@ def _run[ResultT](
             effect_plan = planner.plan(effect)
             try:
                 effect_result = yield from effect_plan
-            except _EngineError:
+            except DefinitionError:
                 raise
             except Exception as exc:  # noqa: BLE001 - the handler decides how to handle the error
                 effect = effectful.throw(exc)

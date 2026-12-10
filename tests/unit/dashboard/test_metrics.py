@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fidem.core import Operation, OperationKind
+from fidem.core import Step, StepKind
 from fidem.ext.dashboard import metrics
 from fidem.ext.dashboard.metrics import DURATION_BUCKETS, MetricsCollector
 from fidem.ext.dashboard.protocol import Metrics, OperationMetrics
@@ -30,18 +30,18 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     return clock
 
 
-def new_operation(name: str = "transfer", kind: OperationKind = OperationKind.COMMAND_HANDLER) -> Operation:
-    return Operation(kind=kind, name=name, message_id=MESSAGE_ID)
+def new_operation(name: str = "transfer", kind: StepKind = StepKind.COMMAND_HANDLER) -> Step:
+    return Step(kind=kind, name=name, message_id=MESSAGE_ID, parent=None)
 
 
 def run(
     collector: MetricsCollector,
-    operation: Operation | None = None,
+    operation: Step | None = None,
     error: BaseException | None = None,
 ) -> None:
     operation = new_operation() if operation is None else operation
-    collector.operation_started(operation)
-    collector.operation_finished(operation, error)
+    collector.step_started(operation)
+    collector.step_finished(operation, error)
 
 
 def durations(*buckets: int) -> tuple[int, ...]:
@@ -62,7 +62,7 @@ class TestCounters:
         run(collector)
         run(collector, error=ValueError("domain"))
         run(collector, error=CancelledError())
-        collector.operation_started(new_operation())
+        collector.step_started(new_operation())
 
         [counters] = next(collector.snapshots())["operations"]
 
@@ -76,11 +76,29 @@ class TestCounters:
             durations=durations(0, 0, 0),
         )
 
+    def test_counts_only_operations_and_not_steps_inside_them(self, clock: Clock) -> None:
+        collector = MetricsCollector()
+        operation = new_operation()
+        handler = Step(kind=StepKind.HANDLER, name="transfer", message_id=MESSAGE_ID, parent=operation)
+        collector.step_started(operation)
+        collector.step_started(handler)
+        collector.step_finished(handler, ValueError("caught"))
+        collector.step_finished(operation, None)
+
+        [counters] = next(collector.snapshots())["operations"]
+
+        assert (counters["kind"], counters["started"], counters["succeeded"], counters["failed"]) == (
+            "command_handler",
+            1,
+            1,
+            0,
+        )
+
     def test_tells_operations_apart_by_kind(self, clock: Clock) -> None:
         collector = MetricsCollector()
-        run(collector, new_operation("order_paid.notify", OperationKind.COMMAND_HANDLER))
-        run(collector, new_operation("balance", OperationKind.QUERY_HANDLER))
-        run(collector, new_operation("order_paid.notify", OperationKind.EVENT_HANDLER))
+        run(collector, new_operation("order_paid.notify", StepKind.COMMAND_HANDLER))
+        run(collector, new_operation("balance", StepKind.QUERY_HANDLER))
+        run(collector, new_operation("order_paid.notify", StepKind.EVENT_HANDLER))
 
         snapshot = next(collector.snapshots())
 
@@ -104,9 +122,9 @@ class TestCounters:
     def test_puts_duration_in_bucket_that_includes_its_bound(self, clock: Clock, duration: float, bucket: int) -> None:
         collector = MetricsCollector()
         operation = new_operation()
-        collector.operation_started(operation)
+        collector.step_started(operation)
         clock.now += duration
-        collector.operation_finished(operation, None)
+        collector.step_finished(operation, None)
 
         [counters] = next(collector.snapshots())["operations"]
 
@@ -116,12 +134,12 @@ class TestCounters:
         collector = MetricsCollector()
         first = new_operation()
         second = new_operation()
-        collector.operation_started(first)
+        collector.step_started(first)
         clock.now += 0.5
-        collector.operation_started(second)
+        collector.step_started(second)
         clock.now += 0.0005
-        collector.operation_finished(second, None)
-        collector.operation_finished(first, None)
+        collector.step_finished(second, None)
+        collector.step_finished(first, None)
 
         [counters] = next(collector.snapshots())["operations"]
 
@@ -167,7 +185,7 @@ class TestSnapshots:
         collector = MetricsCollector()
         snapshots = collector.snapshots()
         next(snapshots)
-        collector.operation_started(new_operation())
+        collector.step_started(new_operation())
 
         [counters] = next(snapshots)["operations"]
 

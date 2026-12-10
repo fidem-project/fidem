@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Generic, Never, ParamSpec, TypeVar
 
-from fidem.core._functions import check_generator_function
+from fidem.core._functions import check_generator_function, full_name
 from fidem.core.effects import ControlEffect, DatabaseEffect, DatabaseReadEffect, Effect, Effectful
 
 if TYPE_CHECKING:
@@ -49,7 +49,8 @@ class ReadTransaction(Generic[_ParamsT, _ResultT_co]):  # noqa: UP046 - type par
 
     @property
     def name(self) -> str:
-        return _full_name(self.function)
+        """The full name of the function, the module makes it unique without registering transactions."""
+        return full_name(self.function)
 
     def __call__(self, *args: _ParamsT.args, **kwargs: _ParamsT.kwargs) -> "ReadTransactionEffect[_ResultT_co]":
         return ReadTransactionEffect(transaction=self, args=args, kwargs=kwargs)
@@ -70,7 +71,8 @@ class WriteTransaction(Generic[_ParamsT, _ResultT_co, _EventT_co]):
 
     @property
     def name(self) -> str:
-        return _full_name(self.function)
+        """The full name of the function, the module makes it unique without registering transactions."""
+        return full_name(self.function)
 
     def __call__(
         self,
@@ -95,11 +97,6 @@ class WriteTransactionEffect(ControlEffect[_ResultT_co], Generic[_ResultT_co, _E
 
 
 type AnyTransaction = ReadTransaction[..., Any] | WriteTransaction[..., Any, Any]
-
-
-def _full_name(function: Callable[..., object]) -> str:
-    """Names a transaction after its function, the module makes the name unique without registering transactions."""
-    return f"{function.__module__}.{function.__qualname__}"
 
 
 # Named without `_`, because the names of the functions name the implicit transactions.

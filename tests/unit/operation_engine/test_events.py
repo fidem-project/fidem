@@ -55,6 +55,7 @@ from tests.effects import TestDatabaseWriteEffect, TestInternalEffect
 from tests.messages import OtherEvent, TestCommand, TestEvent, TestQuery
 from tests.unit.operation_engine.helpers import (
     MESSAGE_ID,
+    EngineWithoutSteps,
     OtherService,
     Service,
     collect_effect_ids,
@@ -514,7 +515,7 @@ class TestDeliver:
         calls: MutableSequence[tuple[TestEvent, MessageId]] = []
         event = TestEvent()
         effect = TestInternalEffect()
-        engine = OperationEngineImpl(
+        engine = EngineWithoutSteps(
             event_defs=[
                 EventDef(
                     name="test",
@@ -542,7 +543,7 @@ class TestDeliver:
         def handler() -> StagedEffectful[None, OtherEvent]:
             yield from OtherEvent()
 
-        engine = OperationEngineImpl(
+        engine = EngineWithoutSteps(
             event_defs=[
                 EventDef(
                     name="test",
@@ -582,7 +583,7 @@ class TestDeliver:
 
     def test_raises_not_implemented_error_when_handler_is_durable(self) -> None:
         handler_def = StagedEventHandlerDef("test", handle_event, execution_mode=ExecutionMode.DURABLE)
-        engine = OperationEngineImpl(event_defs=[EventDef("test", TestEvent, handler_defs=[handler_def])])
+        engine = EngineWithoutSteps(event_defs=[EventDef("test", TestEvent, handler_defs=[handler_def])])
 
         with pytest.raises(NotImplementedError):
             run_plan(engine.deliver(TestEvent(), "test", MESSAGE_ID))

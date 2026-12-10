@@ -6,7 +6,7 @@ from textwrap import dedent
 import msgspec
 import pytest
 
-from fidem.core import Operation, OperationKind
+from fidem.core import Step, StepKind
 from fidem.ext.dashboard.metrics import MetricsCollector
 from fidem.ext.dashboard.protocol import (
     METRICS,
@@ -60,9 +60,9 @@ def test_server_builds_json_schema_of_protocol(model: object) -> None:
 
 def test_server_decodes_snapshot_of_agent() -> None:
     collector = MetricsCollector()
-    operation = Operation(kind=OperationKind.QUERY_HANDLER, name="ping", message_id=MESSAGE_ID)
-    collector.operation_started(operation)
-    collector.operation_finished(operation, None)
+    operation = Step(kind=StepKind.QUERY_HANDLER, name="ping", message_id=MESSAGE_ID, parent=None)
+    collector.step_started(operation)
+    collector.step_finished(operation, None)
     notification = Notification(jsonrpc="2.0", method=METRICS, params=next(collector.snapshots()))
 
     decoded = msgspec.json.decode(dumps(notification), type=Notification[Metrics])
