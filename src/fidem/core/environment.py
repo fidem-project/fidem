@@ -14,6 +14,7 @@ from fidem.core._validation import check_unique
 from fidem.core.di.core import BoundFunction, DependencyKey, UnsupportedFunctionError
 from fidem.core.di.effects import (
     DependencyModel,
+    DependencyStepRunner,
     EffectDependencyContainer,
     EffectDependencyDef,
     EffectDependencyLifetime,
@@ -232,11 +233,30 @@ class _Context:
         run: Callable[["_Context"], Awaitable[ResultT]],
     ) -> ResultT:
         """Runs a step, `run` gets the context of its children."""
-        step = Step(kind=kind, name=name, message_id=self.message_id, parent=self.step)
+        step = self._new_step(kind, name)
+        return await self._run(step, partial(run, replace(self, step=step)))
+
+    def run_leaf_step[ResultT](
+        self,
+        kind: StepKind,
+        name: str,
+        run: Callable[[], Awaitable[ResultT]],
+    ) -> Awaitable[ResultT]:
+        """Runs a step without children, so it needs no context of its own: `replace` costs half of a step."""
+        return self._run(self._new_step(kind, name), run)
+
+    def dependency_step(self, kind: StepKind) -> DependencyStepRunner:
+        """Runs the opening or the closing of a dependency as a step of the kind, named after the dependency."""
+        return partial(self.run_leaf_step, kind)
+
+    def _new_step(self, kind: StepKind, name: str) -> Step:
+        return Step(kind=kind, name=name, message_id=self.message_id, parent=self.step)
+
+    async def _run[ResultT](self, step: Step, run: Callable[[], Awaitable[ResultT]]) -> ResultT:
         for observer in self._observers():
             _notify(observer.step_started, step)
         try:
-            result = await run(replace(self, step=step))
+            result = await run()
         except BaseException as exc:
             # Notified here and not in `finally`: a local holding the error would keep its frames in a cycle.
             for observer in self._observers():
@@ -255,6 +275,24 @@ def _notify[*ArgsT](method: Callable[[Step, *ArgsT], None], step: Step, *args: *
         method(step, *args)
     except Exception:
         _logger.exception("Operation observer failed on %s %s", step.kind, step.name)
+
+
+type _RunEffectLink = Callable[[_Context], Awaitable[object]]
+"""Runs a middleware of an effect or its handler inside the step that calls it."""
+
+
+async def _run_effect_middleware(
+    middleware_def: MiddlewareDef[EffectMiddleware],
+    effect_call: EffectCall,
+    run_inner: _RunEffectLink,
+    context: _Context,
+) -> object:
+    """Runs the middleware as a step, each call of its `call_next` runs the inner link inside this step."""
+    return await context.run_step(
+        StepKind.EFFECT_MIDDLEWARE,
+        middleware_def.name,
+        lambda middleware_context: middleware_def.middleware(effect_call, partial(run_inner, middleware_context)),
+    )
 
 
 class EnvironmentImpl(Environment):
@@ -424,7 +462,12 @@ class EnvironmentImpl(Environment):
     ) -> ResultT:
         async def run(context: _Context) -> ResultT:
             # The operation is the root step, so its step includes the message scope.
-            async with self._dependency_container.make_message_scope(message, message_id) as message_scope:
+            message_scope = self._dependency_container.make_message_scope(
+                message,
+                message_id,
+                close_step=context.dependency_step(StepKind.DEPENDENCY_CLOSE),
+            )
+            async with message_scope:
                 scopes = {**context.scopes, EffectDependencyLifetime.MESSAGE: message_scope}
                 return await self._run_execution_plan(execution_plan, replace(context, scopes=scopes))
 
@@ -475,12 +518,12 @@ class EnvironmentImpl(Environment):
         return full_name(effect_type) if prepared_effect is None else prepared_effect.model.definition.name
 
     async def _call_effect(self, effect_call: EffectCall, context: _Context) -> object:
-        """Calls the outer middleware of the effect, the last one calls the handler."""
+        """Runs the outer middleware of the effect, the last one runs the handler, each one as a step."""
         prepared_effect = self._get_effect(type(effect_call.effect))
-        call_next: CallNext = partial(self._call_effect_handler, prepared_effect, effect_call, context)
+        run_link: _RunEffectLink = partial(self._call_effect_handler, prepared_effect, effect_call)
         for middleware_def in reversed(prepared_effect.model.middlewares):
-            call_next = partial(middleware_def.middleware, effect_call, call_next)
-        return await call_next()
+            run_link = partial(_run_effect_middleware, middleware_def, effect_call, run_link)
+        return await run_link(context)
 
     def _get_effect(self, effect_type: type[Effect[Any]]) -> _PreparedEffect:
         prepared_effect = self._type_to_effect.get(effect_type)
@@ -492,7 +535,11 @@ class EnvironmentImpl(Environment):
         self, transaction: AnyTransaction, plan: ExecutionPlan[Any], context: _Context
     ) -> object:
         transaction_context = TransactionContext(transaction=transaction)
-        async with self._dependency_container.make_transaction_scope(transaction_context) as transaction_scope:
+        transaction_scope = self._dependency_container.make_transaction_scope(
+            transaction_context,
+            close_step=context.dependency_step(StepKind.DEPENDENCY_CLOSE),
+        )
+        async with transaction_scope:
             return await self._run_execution_plan(plan, replace(context, transaction_scope=transaction_scope))
 
     async def _call_effect_handler(
@@ -501,7 +548,12 @@ class EnvironmentImpl(Environment):
         effect_call: EffectCall,
         context: _Context,
     ) -> object:
-        effect_scope = self._dependency_container.make_effect_scope(effect_call.effect, effect_call.effect_id)
+        """Opens the dependencies of the handler, runs it as a step and closes the dependencies of the effect."""
+        effect_scope = self._dependency_container.make_effect_scope(
+            effect_call.effect,
+            effect_call.effect_id,
+            close_step=context.dependency_step(StepKind.DEPENDENCY_CLOSE),
+        )
         transaction_scope = context.transaction_scope
         async with effect_scope:
             effect_scopes = {
@@ -511,5 +563,12 @@ class EnvironmentImpl(Environment):
                 ),
                 EffectDependencyLifetime.EFFECT: effect_scope,
             }
-            await prepared_effect.handler.resolve(effect_scopes)
-            return await prepared_effect.handler.call(effect_scopes)
+            await prepared_effect.handler.resolve(
+                effect_scopes,
+                open_step=context.dependency_step(StepKind.DEPENDENCY_OPEN),
+            )
+            return await context.run_leaf_step(
+                StepKind.EFFECT_HANDLER,
+                prepared_effect.model.definition.name,
+                partial(prepared_effect.handler.call, effect_scopes),
+            )

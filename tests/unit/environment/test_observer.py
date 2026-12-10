@@ -1,4 +1,4 @@
-from asyncio import Barrier, CancelledError, Event, create_task
+from asyncio import Barrier, CancelledError, Event, create_task, gather, sleep
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, MutableSequence, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -9,7 +9,15 @@ import pytest
 
 from fidem.core.di.effects import EffectDependencyDef, EffectDependencyLifetime
 from fidem.core.effects import Effectful, InternalEffect
-from fidem.core.environment import EffectDef, EffectNotDefinedError, EnvironmentImpl, OperationObserver, Step
+from fidem.core.environment import (
+    CallNext,
+    EffectDef,
+    EffectMiddleware,
+    EffectNotDefinedError,
+    EnvironmentImpl,
+    OperationObserver,
+    Step,
+)
 from fidem.core.guards import GuardDef, GuardInputDef, MissingGuardInputError
 from fidem.core.messages import (
     AtomicEffectful,
@@ -36,7 +44,7 @@ from fidem.core.operation_engine.errors import (
     MessageNotDefinedError,
     UnsupportedEventError,
 )
-from fidem.core.operation_engine.instructions import StepKind
+from fidem.core.operation_engine.instructions import EffectCall, StepKind
 from fidem.core.outbox import WRITE_OUTBOX_EFFECT_NAME, WriteOutboxEffect
 from fidem.core.transactions import WriteTransaction, WriteTransactionEffectful
 from tests.effects import TestDatabaseWriteEffect, TestExternalReadEffect, TestInternalEffect
@@ -227,6 +235,9 @@ def make_steps_environment(
     guard_defs: Collection[GuardDef[Any]] = (),
     middleware_defs: Sequence[MiddlewareDef[MessageMiddleware]] = (),
     effect_handler: Callable[..., Awaitable[str]] = return_result,
+    database_write_handler: Callable[..., Awaitable[str]] = return_result,
+    effect_middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] = (),
+    dependency_defs: Collection[EffectDependencyDef[Any]] = (),
 ) -> EnvironmentImpl:
     """An environment of the command, with the event `test_event` of one handler and `other_event` of none."""
     return EnvironmentImpl(
@@ -242,9 +253,11 @@ def make_steps_environment(
         effect_defs=[
             EffectDef("test_internal", TestInternalEffect, effect_handler),
             EffectDef("test_external_read", TestExternalReadEffect, return_result),
-            EffectDef("test_database_write", TestDatabaseWriteEffect, return_result),
+            EffectDef("test_database_write", TestDatabaseWriteEffect, database_write_handler),
             EffectDef(WRITE_OUTBOX_EFFECT_NAME, WriteOutboxEffect, write_outbox),
         ],
+        dependency_defs=dependency_defs,
+        effect_middleware_defs=effect_middleware_defs,
     )
 
 
@@ -332,7 +345,7 @@ class TestOperations:
             with environment.observe(RecordingObserver(calls)):
                 await environment.handle(TestCommand(), message_id="client_key")
 
-        assert len(calls) == 6
+        assert len(calls) == 8
         assert {call.step.message_id for call in calls} == {message_ids[0]}
 
     async def test_reports_concurrent_runs_with_same_message_id_as_different_operations(self) -> None:
@@ -528,14 +541,18 @@ class TestObservers:
         assert [(call.observer, call.method, call.step.kind) for call in calls] == [
             ("first", "started", StepKind.COMMAND_HANDLER),
             ("second", "started", StepKind.COMMAND_HANDLER),
-            ("first", "started", StepKind.HANDLER),
-            ("second", "started", StepKind.HANDLER),
+            ("first", "started", StepKind.MESSAGE_HANDLER),
+            ("second", "started", StepKind.MESSAGE_HANDLER),
             ("first", "started", StepKind.EFFECT),
             ("second", "started", StepKind.EFFECT),
+            ("first", "started", StepKind.EFFECT_HANDLER),
+            ("second", "started", StepKind.EFFECT_HANDLER),
+            ("first", "finished", StepKind.EFFECT_HANDLER),
+            ("second", "finished", StepKind.EFFECT_HANDLER),
             ("first", "finished", StepKind.EFFECT),
             ("second", "finished", StepKind.EFFECT),
-            ("first", "finished", StepKind.HANDLER),
-            ("second", "finished", StepKind.HANDLER),
+            ("first", "finished", StepKind.MESSAGE_HANDLER),
+            ("second", "finished", StepKind.MESSAGE_HANDLER),
             ("first", "finished", StepKind.COMMAND_HANDLER),
             ("second", "finished", StepKind.COMMAND_HANDLER),
         ]
@@ -607,8 +624,9 @@ class TestObservers:
 
         assert [(call.method, call.step.kind) for call in calls] == [
             ("started", StepKind.COMMAND_HANDLER),
-            ("started", StepKind.HANDLER),
+            ("started", StepKind.MESSAGE_HANDLER),
             ("started", StepKind.EFFECT),
+            ("started", StepKind.EFFECT_HANDLER),
         ]
 
 
@@ -679,12 +697,14 @@ class TestSteps:
         assert draw_tree(calls) == [
             "command_handler test_command",
             "  guard authenticate",
-            "  middleware catch_all",
-            "    middleware retry",
-            "      handler test_command !ValueError",
+            "  message_middleware catch_all",
+            "    message_middleware retry",
+            "      message_handler test_command !ValueError",
             "        effect test_internal !ValueError",
-            "      handler test_command",
+            "          effect_handler test_internal !ValueError",
+            "      message_handler test_command",
             "        effect test_internal",
+            "          effect_handler test_internal",
         ]
 
     async def test_returns_same_result_without_observers(self) -> None:
@@ -703,10 +723,12 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command",
-            "  handler test_command",
+            "  message_handler test_command",
             "    effect test_external_read",
+            "      effect_handler test_external_read",
             f"    transaction {write_transaction.name}",
             "      effect test_database_write",
+            "        effect_handler test_database_write",
         ]
 
     async def test_reports_implicit_transaction_with_database_effect_inside(self) -> None:
@@ -717,9 +739,10 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command",
-            "  handler test_command",
+            "  message_handler test_command",
             "    transaction fidem.core.transactions.implicit_write",
             "      effect test_database_write",
+            "        effect_handler test_database_write",
         ]
 
     async def test_reports_event_published_by_handler_and_then_write_to_outbox(self) -> None:
@@ -732,10 +755,11 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command",
-            "  handler test_command",
+            "  message_handler test_command",
             "    event test_event",
             "    transaction fidem.core.transactions.implicit_write",
             f"      effect {WRITE_OUTBOX_EFFECT_NAME}",
+            f"        effect_handler {WRITE_OUTBOX_EFFECT_NAME}",
         ]
 
     async def test_reports_event_without_handlers_published_in_transaction(self) -> None:
@@ -748,10 +772,11 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command",
-            "  handler test_command",
+            "  message_handler test_command",
             f"    transaction {publish_other_event_in_transaction.name}",
             "      event other_event",
             "      effect test_database_write",
+            "        effect_handler test_database_write",
         ]
 
     async def test_reports_error_of_definitions_on_each_step_without_step_of_rejected_event(self) -> None:
@@ -767,8 +792,8 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command !UnsupportedEventError",
-            "  middleware catch_all !UnsupportedEventError",
-            "    handler test_command !UnsupportedEventError",
+            "  message_middleware catch_all !UnsupportedEventError",
+            "    message_handler test_command !UnsupportedEventError",
         ]
 
     async def test_names_step_of_undeclared_effect_by_its_type(self) -> None:
@@ -780,7 +805,7 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command !EffectNotDefinedError",
-            "  handler test_command !EffectNotDefinedError",
+            "  message_handler test_command !EffectNotDefinedError",
             "    effect tests.unit.environment.test_observer.UndeclaredEffect !EffectNotDefinedError",
         ]
 
@@ -795,20 +820,22 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "query_handler test_query",
-            "  handler test_query",
+            "  message_handler test_query",
             "event_handler test_event.handler",
-            "  handler test_event.handler",
+            "  message_handler test_event.handler",
         ]
 
-    async def test_finishes_each_open_step_with_cancelled_error_before_its_parent(self) -> None:
-        async def handler() -> str:
+    async def test_finishes_each_open_step_with_cancelled_error_before_its_parent_and_closes_dependencies(
+        self,
+    ) -> None:
+        async def handler(resource: Resource) -> str:
             handler_started.set()
             await Event().wait()
             return "effect_result"
 
         calls: MutableSequence[Call] = []
         handler_started = Event()
-        environment = make_environment(effect_handler=handler)
+        environment = make_effect_steps_environment(effect_handler=handler)
 
         async with environment:
             with environment.observe(RecordingObserver(calls)):
@@ -820,6 +847,280 @@ class TestSteps:
 
         assert draw_tree(calls) == [
             "command_handler test_command !CancelledError",
-            "  handler test_command !CancelledError",
+            "  message_handler test_command !CancelledError",
             "    effect test_internal !CancelledError",
+            "      dependency_open resource",
+            "      effect_handler test_internal !CancelledError",
+            "      dependency_close resource",
+        ]
+
+
+class Connection:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Repository:
+    connection: Connection
+
+
+async def open_resource() -> AsyncGenerator[Resource]:
+    yield Resource()
+
+
+async def open_connection() -> AsyncGenerator[Connection]:
+    yield Connection()
+
+
+async def open_repository(connection: Connection) -> AsyncGenerator[Repository]:
+    yield Repository(connection)
+
+
+async def use_resource(resource: Resource) -> str:
+    return "effect_result"
+
+
+async def use_repository(repository: Repository) -> str:
+    return "effect_result"
+
+
+async def use_connection(connection: Connection) -> str:
+    return "effect_result"
+
+
+async def log(effect_call: EffectCall, call_next: CallNext) -> object:
+    return await call_next()
+
+
+async def retry_effect(effect_call: EffectCall, call_next: CallNext) -> object:
+    try:
+        return await call_next()
+    except ValueError:
+        return await call_next()
+
+
+@WriteTransaction
+def write_twice() -> WriteTransactionEffectful[str]:
+    yield from TestDatabaseWriteEffect()
+    return (yield from TestDatabaseWriteEffect())
+
+
+def write_twice_in_transaction() -> StagedEffectful[str]:
+    return (yield from write_twice())
+
+
+def make_effect_steps_environment(
+    *,
+    effect_handler: Callable[..., Awaitable[str]] = use_resource,
+    dependency_defs: Collection[EffectDependencyDef[Any]] = (
+        EffectDependencyDef("resource", open_resource, lifetime=EffectDependencyLifetime.EFFECT),
+    ),
+    effect_middleware_defs: Sequence[MiddlewareDef[EffectMiddleware]] = (),
+) -> EnvironmentImpl:
+    """The command yields one internal effect, by default its handler uses the dependency `resource` of the effect."""
+    return make_steps_environment(
+        StagedCommandDef("test_command", TestCommand, handle_internal_effect),
+        effect_handler=effect_handler,
+        dependency_defs=dependency_defs,
+        effect_middleware_defs=effect_middleware_defs,
+    )
+
+
+class TestEffectSteps:
+    async def test_reports_middlewares_and_each_attempt_with_its_dependencies_in_tree(self) -> None:
+        async def fail_once(resource: Resource) -> str:
+            attempts.append(resource)
+            if len(attempts) == 1:
+                raise ValueError("effect_error")
+            return "effect_result"
+
+        calls: MutableSequence[Call] = []
+        attempts: MutableSequence[Resource] = []
+        environment = make_effect_steps_environment(
+            effect_handler=fail_once,
+            effect_middleware_defs=[MiddlewareDef("log", log), MiddlewareDef("retry", retry_effect)],
+        )
+
+        result = await handle_observed(environment, calls)
+
+        assert result == "effect_result"
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            "    effect test_internal",
+            "      effect_middleware log",
+            "        effect_middleware retry",
+            "          dependency_open resource",
+            "          effect_handler test_internal !ValueError",
+            "          dependency_close resource",
+            "          dependency_open resource",
+            "          effect_handler test_internal",
+            "          dependency_close resource",
+        ]
+
+    async def test_opens_dependencies_one_after_another_and_closes_them_in_reverse_order(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_effect_steps_environment(
+            effect_handler=use_repository,
+            dependency_defs=[
+                EffectDependencyDef("connection", open_connection, lifetime=EffectDependencyLifetime.EFFECT),
+                EffectDependencyDef("repository", open_repository, lifetime=EffectDependencyLifetime.EFFECT),
+            ],
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            "    effect test_internal",
+            "      dependency_open connection",
+            "      dependency_open repository",
+            "      effect_handler test_internal",
+            "      dependency_close repository",
+            "      dependency_close connection",
+        ]
+
+    async def test_opens_dependency_of_transaction_in_first_effect_and_closes_it_at_end_of_transaction(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(
+            StagedCommandDef("test_command", TestCommand, write_twice_in_transaction),
+            database_write_handler=use_connection,
+            dependency_defs=[
+                EffectDependencyDef("connection", open_connection, lifetime=EffectDependencyLifetime.TRANSACTION),
+            ],
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            f"    transaction {write_twice.name}",
+            "      effect test_database_write",
+            "        dependency_open connection",
+            "        effect_handler test_database_write",
+            "      effect test_database_write",
+            "        effect_handler test_database_write",
+            "      dependency_close connection",
+        ]
+
+    async def test_closes_dependency_of_implicit_transaction_at_its_end(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_steps_environment(
+            StagedCommandDef("test_command", TestCommand, write_without_transaction),
+            database_write_handler=use_connection,
+            dependency_defs=[
+                EffectDependencyDef("connection", open_connection, lifetime=EffectDependencyLifetime.TRANSACTION),
+            ],
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            "    transaction fidem.core.transactions.implicit_write",
+            "      effect test_database_write",
+            "        dependency_open connection",
+            "        effect_handler test_database_write",
+            "      dependency_close connection",
+        ]
+
+    async def test_closes_dependency_of_message_at_end_of_operation(self) -> None:
+        calls: MutableSequence[Call] = []
+        environment = make_effect_steps_environment(
+            dependency_defs=[
+                EffectDependencyDef("resource", open_resource, lifetime=EffectDependencyLifetime.MESSAGE),
+            ],
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            "    effect test_internal",
+            "      dependency_open resource",
+            "      effect_handler test_internal",
+            "  dependency_close resource",
+        ]
+
+    async def test_reports_one_opening_of_dependency_shared_by_concurrent_calls(self) -> None:
+        async def call_twice(effect_call: EffectCall, call_next: CallNext) -> object:
+            first, _ = await gather(call_next(), call_next())
+            return first
+
+        async def open_resource_slowly() -> AsyncGenerator[Resource]:
+            # Lets the second call reach the dependency while the first one opens it.
+            await sleep(0)
+            yield Resource()
+
+        calls: MutableSequence[Call] = []
+        environment = make_effect_steps_environment(
+            dependency_defs=[
+                EffectDependencyDef("resource", open_resource_slowly, lifetime=EffectDependencyLifetime.MESSAGE),
+            ],
+            effect_middleware_defs=[MiddlewareDef("call_twice", call_twice)],
+        )
+
+        await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command",
+            "  message_handler test_command",
+            "    effect test_internal",
+            "      effect_middleware call_twice",
+            "        dependency_open resource",
+            "        effect_handler test_internal",
+            "        effect_handler test_internal",
+            "  dependency_close resource",
+        ]
+
+    async def test_closes_opened_dependencies_without_step_of_handler_when_opening_fails(self) -> None:
+        async def fail_to_open(connection: Connection) -> AsyncGenerator[Repository]:
+            raise ValueError("open_error")
+            yield Repository(connection)  # pyright: ignore[reportUnreachable] - makes the factory a generator
+
+        calls: MutableSequence[Call] = []
+        environment = make_effect_steps_environment(
+            effect_handler=use_repository,
+            dependency_defs=[
+                EffectDependencyDef("connection", open_connection, lifetime=EffectDependencyLifetime.EFFECT),
+                EffectDependencyDef("repository", fail_to_open, lifetime=EffectDependencyLifetime.EFFECT),
+            ],
+        )
+
+        with pytest.raises(ValueError, match="open_error"):
+            await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command !ValueError",
+            "  message_handler test_command !ValueError",
+            "    effect test_internal !ValueError",
+            "      dependency_open connection",
+            "      dependency_open repository !ValueError",
+            "      dependency_close connection",
+        ]
+
+    async def test_finishes_closing_with_its_own_error(self) -> None:
+        async def fail_to_close() -> AsyncGenerator[Resource]:
+            yield Resource()
+            raise ValueError("close_error")
+
+        calls: MutableSequence[Call] = []
+        environment = make_effect_steps_environment(
+            dependency_defs=[EffectDependencyDef("resource", fail_to_close, lifetime=EffectDependencyLifetime.EFFECT)],
+        )
+
+        with pytest.raises(ValueError, match="close_error"):
+            await handle_observed(environment, calls)
+
+        assert draw_tree(calls) == [
+            "command_handler test_command !ValueError",
+            "  message_handler test_command !ValueError",
+            "    effect test_internal !ValueError",
+            "      dependency_open resource",
+            "      effect_handler test_internal",
+            "      dependency_close resource !ValueError",
         ]
