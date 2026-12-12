@@ -25,5 +25,11 @@ def create_fidem(settings: Settings, outbox: Definition, role: str) -> Fidem:
         outbox,
     ]
     if settings.dashboard_url is not None:
-        definitions.append(DashboardAgent(url=settings.dashboard_url, token=settings.dashboard_token))
+        definitions.append(
+            DashboardAgent(
+                url=settings.dashboard_url,
+                token=settings.dashboard_token,
+                allow_execute=settings.dashboard_allow_execute,
+            ),
+        )
     return Fidem(name="wallets", version=_VERSION, role=role, modules=[webapp], definitions=definitions)

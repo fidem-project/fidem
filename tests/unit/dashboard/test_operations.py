@@ -375,3 +375,43 @@ class TestOperationSubscription:
         assert feed.operation(1) is None
         assert final is not None
         assert final["operation"]["status"] == "succeeded"
+
+
+class TestTracking:
+    def test_tells_first_operation_started_inside(self) -> None:
+        feed = OperationFeed()
+        run(feed)
+
+        with feed.track() as tracked:
+            run(feed)
+            run(feed)
+
+        assert (tracked.id, tracked.message_id) == (2, str(MESSAGE_ID))
+
+    def test_is_empty_without_operation(self) -> None:
+        feed = OperationFeed()
+
+        with feed.track() as tracked:
+            pass
+        run(feed)
+
+        assert (tracked.id, tracked.message_id) == (None, None)
+
+    def test_ignores_operation_of_other_feed(self) -> None:
+        feed = OperationFeed()
+        other = OperationFeed()
+
+        with feed.track() as tracked:
+            run(other)
+
+        assert tracked.id is None
+
+    def test_tracks_nested_blocks_apart(self) -> None:
+        feed = OperationFeed()
+
+        with feed.track() as outer:
+            with feed.track() as inner:
+                run(feed)
+            run(feed)
+
+        assert (outer.id, inner.id) == (2, 1)

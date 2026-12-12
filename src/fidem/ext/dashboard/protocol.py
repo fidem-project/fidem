@@ -13,6 +13,10 @@ Right after the answer to `subscribe` the agent sends the full state of the topi
 previous notification every second with the metrics, only when there are any. The method of a notification is the
 kind of its topic. The subscriptions live with the connection, and nothing is sent before the answer to `hello`.
 
+When `hello` allows the execution, the server runs commands and queries with `execute`. The agent answers when
+the operation finishes and goes on with the other requests meanwhile. A lost connection loses the answer but does
+not stop the operation.
+
 The module needs only the standard library, so the server imports it without `websockets`.
 """
 
@@ -20,14 +24,19 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 __all__ = [
+    "EXECUTE",
+    "EXECUTION_NOT_ALLOWED",
     "GET_MANIFEST",
     "HELLO",
+    "INTERNAL_ERROR",
     "INVALID_PARAMS",
     "INVALID_REQUEST",
+    "MESSAGE_NOT_FOUND",
     "METHOD_NOT_FOUND",
     "METRICS",
     "OPERATION",
     "OPERATIONS",
+    "OPERATION_FAILED",
     "OPERATION_NOT_FOUND",
     "PARSE_ERROR",
     "PROTOCOL_VERSION",
@@ -42,6 +51,8 @@ __all__ = [
     "ErrorResponse",
     "Event",
     "EventHandler",
+    "ExecuteParams",
+    "ExecuteResult",
     "ExecutionKind",
     "Function",
     "Guard",
@@ -56,6 +67,7 @@ __all__ = [
     "Middleware",
     "Notification",
     "Operation",
+    "OperationFailure",
     "OperationKind",
     "OperationMetrics",
     "OperationStatus",
@@ -94,13 +106,25 @@ OPERATIONS: Final = "operations"
 """The agent sends the list of operations to its subscription: a notification, the params are `Operations`."""
 OPERATION: Final = "operation"
 """The agent sends the steps of one operation to its subscription: a notification, the params are `Operation`."""
+EXECUTE: Final = "execute"
+"""The server runs a command or a query: `ExecuteParams`, the result is `ExecuteResult`.
+
+The guards check the message as for any client. A request the agent cannot run is the error `INVALID_PARAMS` with
+the reason, before the operation starts. An exception of the operation is the error `OPERATION_FAILED`."""
 
 PARSE_ERROR: Final = -32700
 INVALID_REQUEST: Final = -32600
 METHOD_NOT_FOUND: Final = -32601
 INVALID_PARAMS: Final = -32602
+INTERNAL_ERROR: Final = -32603
 OPERATION_NOT_FOUND: Final = -32001
 """The operation of the topic is neither running nor among the last finished ones."""
+MESSAGE_NOT_FOUND: Final = -32002
+"""The role has no command or query with the name and the version, for example after a deploy."""
+OPERATION_FAILED: Final = -32003
+"""The operation raised an exception, the data is `OperationFailure`."""
+EXECUTION_NOT_ALLOWED: Final = -32004
+"""The agent does not allow the execution."""
 
 type RequestId = int | str
 type JsonObject = Mapping[str, Any]
@@ -148,6 +172,8 @@ class HelloParams(TypedDict):
     """`hostname:pid`."""
     manifest_hash: str
     """SHA-256 of the canonical JSON of the manifest: sorted keys, no spaces."""
+    allow_execute: NotRequired[bool]
+    """Whether the agent runs `execute`, an agent before fidem 0.5 does not send it and does not run it."""
 
 
 # ── Manifest ──────────────────────────────────────────────
@@ -242,6 +268,9 @@ class Input(TypedDict):
     name: str
     type: str
     doc: str | None
+    schema: JsonObject | None
+    """The form of the input in the dashboard, an operation that needs an input without a schema cannot run there."""
+    schema_error: str | None
 
 
 class Effect(TypedDict):
@@ -431,3 +460,35 @@ class Operation(TypedDict):
     operation: OperationSummary
     steps: Sequence[OperationStep]
     """The changed steps, all of them in the full state, by index."""
+
+
+class ExecuteParams(TypedDict):
+    name: str
+    version: int
+    message: JsonObject
+    """The message in the JSON of the serializer of the application."""
+    inputs: JsonObject
+    """The name of each input the operation needs, and its value in the JSON of the serializer."""
+    idempotency_key: NotRequired[str]
+    """The key of the client, the seed of the message id; without it the message id is random."""
+
+
+class ExecuteResult(TypedDict):
+    result: Any
+    """The result in the JSON of the serializer, `None` when the agent cannot send it."""
+    result_error: str | None
+    """Why the agent cannot send the result: the serializer does not encode it, or its JSON is longer than 1 MiB."""
+    message_id: str
+    operation: int
+    """The number of the operation in the feed of operations."""
+
+
+class OperationFailure(TypedDict):
+    type: str
+    """`module.qualname` of the exception of the operation, builtins without the module."""
+    message: str
+    """The text of the exception, a longer one is cut at 1000 characters and ends with `…`."""
+    message_id: str | None
+    """`None` when the operation did not start."""
+    operation: int | None
+    """The number of the operation in the feed of operations, `None` when the operation did not start."""

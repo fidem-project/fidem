@@ -1,29 +1,17 @@
 from asyncio import Event, all_tasks, create_task, sleep, timeout
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from http import HTTPStatus
-from json import dumps
 from logging import DEBUG, WARNING
 from os import getpid
 from socket import gethostname, socket
 
 import pytest
-import pytest_asyncio
 from fastapi import FastAPI
 
 from fidem import (
-    ExternalReadEffect,
     Fidem,
-    Query,
-    QueryEffectful,
-    effect,
-    effect_handler,
     instance,
-    query,
-    query_handler,
 )
 from fidem.core import DependencyNotFoundError
-from fidem.ext.dashboard import agent
 from fidem.ext.dashboard.agent import AGENT_NAME, DashboardAgent
 from fidem.ext.dashboard.manifest import build_manifest, manifest_hash
 from fidem.ext.dashboard.protocol import (
@@ -38,52 +26,26 @@ from fidem.ext.dashboard.protocol import (
     HelloParams,
     Manifest,
     Metrics,
-    Operation,
     Operations,
 )
 from fidem.ext.fastapi import lifespan
 from fidem.ext.pydantic import PydanticSerializer
 from tests.applications import TEST_NAME, TEST_ROLE, TEST_VERSION, make_fidem
-from tests.unit.dashboard.server import TOKEN, FakeDashboard, next_item, next_matching
+from tests.unit.dashboard.declarations import Ping, Wait, hold, ping, wait_for_release
+from tests.unit.dashboard.server import (
+    METRICS_PERIOD,
+    TOKEN,
+    FakeDashboard,
+    is_final,
+    next_item,
+    next_matching,
+    request,
+)
 
 pytestmark = pytest.mark.timeout(15)
 
 
-@query("ping")
-@dataclass(frozen=True, slots=True)
-class Ping(Query[str]):
-    pass
-
-
-@query_handler
-def ping(query: Ping) -> str:
-    return "pong"
-
-
-@effect("hold")
-@dataclass(frozen=True, slots=True)
-class Hold(ExternalReadEffect[str]):
-    pass
-
-
-@effect_handler
-async def hold(release: Event, effect: Hold) -> str:
-    await release.wait()
-    return "released"
-
-
-@query("wait")
-@dataclass(frozen=True, slots=True)
-class Wait(Query[str]):
-    """Runs until the test sets the event of the application."""
-
-
-@query_handler
-def wait_for_release(query: Wait) -> QueryEffectful[str]:
-    return (yield Hold())
-
-
-def make_app(url: str, token: str = TOKEN, release: Event | None = None) -> Fidem:
+def make_app(url: str, token: str = TOKEN, release: Event | None = None, *, allow_execute: bool = False) -> Fidem:
     return make_fidem(
         definitions=[
             ping,
@@ -91,7 +53,7 @@ def make_app(url: str, token: str = TOKEN, release: Event | None = None) -> Fide
             hold,
             instance(Event() if release is None else release),
             instance(PydanticSerializer()),
-            DashboardAgent(url=url, token=token),
+            DashboardAgent(url=url, token=token, allow_execute=allow_execute),
         ],
     )
 
@@ -108,28 +70,12 @@ def unused_url() -> str:
     return f"ws://{host}:{port}"
 
 
-METRICS_PERIOD = 0.01
-
-
-@pytest.fixture(autouse=True)
-def short_delays(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reconnections and metrics in milliseconds instead of seconds, the doubling and the jitter stay."""
-    monkeypatch.setattr(agent, "_MIN_DELAY", 0.01)
-    monkeypatch.setattr(agent, "_METRICS_PERIOD", METRICS_PERIOD)
-
-
 async def wait_agent_stopped() -> None:
     """Waits for the task of the agent, a stopped agent has none."""
     agents = [task for task in all_tasks() if task.get_name() == AGENT_NAME]
     async with timeout(5):
         for task in agents:
             await task
-
-
-@pytest_asyncio.fixture
-async def dashboard() -> AsyncIterator[FakeDashboard]:
-    async with FakeDashboard() as dashboard:
-        yield dashboard
 
 
 class TestHello:
@@ -145,7 +91,14 @@ class TestHello:
             role=TEST_ROLE,
             instance=f"{gethostname()}:{getpid()}",
             manifest_hash=manifest_hash(expected_manifest(fidem)),
+            allow_execute=False,
         )
+
+    async def test_tells_that_execution_is_allowed(self, dashboard: FakeDashboard) -> None:
+        async with make_app(dashboard.url, allow_execute=True):
+            hello = await next_item(dashboard.hellos)
+
+        assert hello.get("allow_execute")
 
     async def test_sends_manifest_the_server_asks_for(self, dashboard: FakeDashboard) -> None:
         fidem = make_app(dashboard.url)
@@ -344,7 +297,7 @@ class TestMetrics:
 
 
 def subscribe(topic: object, request_id: int = 20, method: str = SUBSCRIBE) -> str:
-    return dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": {"topic": topic}})
+    return request(method, {"topic": topic}, request_id)
 
 
 OPERATIONS_TOPIC = {"kind": "operations"}
@@ -459,7 +412,7 @@ class TestSubscriptions:
         async with make_app(dashboard.url):
             await next_item(dashboard.hellos)
 
-            reply = await dashboard.send(dumps({"jsonrpc": "2.0", "id": 22, "method": SUBSCRIBE, "params": params}))
+            reply = await dashboard.send(request(SUBSCRIBE, params, request_id=22))
 
         assert reply["error"]["code"] == INVALID_PARAMS
 
@@ -499,7 +452,3 @@ class TestSubscriptions:
             await next_matching(dashboard.metrics, has_operations)
 
         assert (dashboard.operations.empty(), dashboard.operation.empty()) == (True, True)
-
-
-def is_final(operation: Operation) -> bool:
-    return operation["operation"]["status"] != "running"

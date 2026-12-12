@@ -1,5 +1,6 @@
 """The agent connects a running `Fidem` to the server of the dashboard, gives the server the manifest of its code,
-sends it the load of the process every second and the feed of operations the server subscribes to.
+sends it the load of the process every second and the feed of operations the server subscribes to. When allowed,
+it runs the commands and the queries the server asks for.
 
 fidem = Fidem(
     name="wallets",
@@ -9,8 +10,8 @@ fidem = Fidem(
 )
 """
 
-from asyncio import CancelledError, Task, create_task, get_running_loop, sleep, timeout_at, wait
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
+from asyncio import CancelledError, Task, create_task, gather, get_running_loop, sleep, timeout_at
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, MutableSet, Sequence
 from enum import Enum, auto
 from http import HTTPStatus
 from json import dumps, loads
@@ -21,7 +22,7 @@ from socket import gethostname
 from typing import Any, Final, Literal
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketException
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidStatus, WebSocketException
 from websockets.frames import CloseCode
 from websockets.typing import Subprotocol
 
@@ -34,12 +35,15 @@ from fidem.core import (
     JsonValue,
     Serializer,
 )
+from fidem.ext.dashboard.execution import ExecutionError, Executor
 from fidem.ext.dashboard.manifest import build_manifest, manifest_hash
 from fidem.ext.dashboard.metrics import MetricsCollector
 from fidem.ext.dashboard.operations import OperationFeed
 from fidem.ext.dashboard.protocol import (
+    EXECUTE,
     GET_MANIFEST,
     HELLO,
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
@@ -51,6 +55,7 @@ from fidem.ext.dashboard.protocol import (
     SUBPROTOCOL,
     SUBSCRIBE,
     UNSUBSCRIBE,
+    ErrorObject,
     ErrorResponse,
     HelloParams,
     Manifest,
@@ -153,6 +158,7 @@ class _Agent:
         manifest: Manifest,
         metrics: MetricsCollector,
         feed: OperationFeed,
+        executor: Executor,
     ) -> None:
         self._url: str = url
         self._token: str = token
@@ -160,10 +166,19 @@ class _Agent:
         self._manifest: Manifest = manifest
         self._metrics: MetricsCollector = metrics
         self._feed: OperationFeed = feed
+        self._executor: Executor = executor
+        self._executions: Final[MutableSet[Task[None]]] = set()
+        """The executions outlive the connection of their request, the cancellation of the agent cancels them."""
         self._failures: int = 0
         """Failed connections in a row: only the first of them is a warning, and the delay doubles with each."""
 
     async def run(self) -> None:
+        try:
+            await self._keep_connected()
+        finally:
+            await _stop(*self._executions)
+
+    async def _keep_connected(self) -> None:
         while True:
             try:
                 async with connect(
@@ -235,22 +250,29 @@ class _Agent:
                 await _send_all(websocket, streams.changes())
                 snapshot_at = loop.time() + _METRICS_PERIOD
                 continue
-            match self._reply(data, streams):
+            match self._reply(data, streams, websocket):
                 case _HelloAccepted.SIGNAL:
                     await _send_all(websocket, streams.accept())
                     snapshot_at = loop.time() + _METRICS_PERIOD
                 case messages:
                     await _send_all(websocket, messages)
 
-    def _reply(self, data: str | bytes, streams: _Streams) -> Sequence[Mapping[str, object]] | _HelloAccepted:
-        """The messages to send in reply, a new subscription sends its full state right after the answer."""
+    def _reply(
+        self,
+        data: str | bytes,
+        streams: _Streams,
+        websocket: ClientConnection,
+    ) -> Sequence[Mapping[str, object]] | _HelloAccepted:
+        """The messages to send in reply, a new subscription sends its full state right after the answer.
+
+        An execution answers on its own when its operation finishes."""
         try:
             message = loads(data)
         except ValueError:
             return [_error(None, PARSE_ERROR, "Parse error")]
         match message:
             case {"jsonrpc": "2.0", "id": int() | str() as request_id, "method": str(method)}:
-                return self._call(request_id, method, message.get("params"), streams)
+                return self._call(request_id, method, message.get("params"), streams, websocket)
             case {"jsonrpc": "2.0", "method": str()}:
                 # The agent knows no notifications yet.
                 return []
@@ -268,6 +290,7 @@ class _Agent:
         method: str,
         params: JsonValue,
         streams: _Streams,
+        websocket: ClientConnection,
     ) -> Sequence[Mapping[str, object]]:
         if method == GET_MANIFEST:
             if params:
@@ -275,7 +298,28 @@ class _Agent:
             return [Response(jsonrpc="2.0", id=request_id, result=self._manifest)]
         if method in {SUBSCRIBE, UNSUBSCRIBE}:
             return self._subscription(request_id, method, params, streams)
+        if method == EXECUTE:
+            task = create_task(self._execute(websocket, request_id, params), name=f"{AGENT_NAME}.execute")
+            self._executions.add(task)
+            task.add_done_callback(self._executions.discard)
+            return []
         return [_error(request_id, METHOD_NOT_FOUND, "Method not found")]
+
+    async def _execute(self, websocket: ClientConnection, request_id: RequestId, params: JsonValue) -> None:
+        """Runs in a task of its own, so a long operation keeps neither the metrics nor the other requests waiting."""
+        reply: Response[object] | ErrorResponse
+        try:
+            reply = Response(jsonrpc="2.0", id=request_id, result=await self._executor.execute(params))
+        except ExecutionError as error:
+            reply = _error(request_id, error.code, str(error), error.data)
+        except Exception:
+            # The boundary of an execution, such as a bug of the serializer: it must not stop the agent.
+            _logger.exception("The dashboard agent failed to execute a request")
+            reply = _error(request_id, INTERNAL_ERROR, "Internal error")
+        try:
+            await websocket.send(_encode(reply))
+        except ConnectionClosed:
+            _logger.debug("The connection to the dashboard %s closed, the answer to execute is lost", self._url)
 
     def _subscription(
         self,
@@ -310,12 +354,16 @@ class DashboardAgent(Bundle):
 
     An unavailable server does not stop the start, and a lost connection is restored with a delay from 1 to 60 s.
     A server that does not speak the protocol of the agent is not connected again until the process restarts.
+
+    With `allow_execute` the dashboard runs commands and queries as a client of the application: the guards check
+    them, and the user of the dashboard gives the inputs, such as a token of a user of the application.
     """
 
-    def __init__(self, *, url: str, token: str) -> None:
+    def __init__(self, *, url: str, token: str, allow_execute: bool = False) -> None:
         """`url` is the WebSocket endpoint of the server for agents, `token` is the token the server checks."""
         self._url: str = url
         self._token: str = token
+        self._allow_execute: bool = allow_execute
         super().__init__(EffectDependencyDef(AGENT_NAME, self._agent, lifetime=EffectDependencyLifetime.SERVICE))
 
     async def _agent(
@@ -331,10 +379,19 @@ class DashboardAgent(Bundle):
             role=application.role,
             instance=f"{gethostname()}:{getpid()}",
             manifest_hash=manifest_hash(manifest),
+            allow_execute=self._allow_execute,
         )
         metrics = MetricsCollector()
         feed = OperationFeed()
-        agent = _Agent(url=self._url, token=self._token, hello=hello, manifest=manifest, metrics=metrics, feed=feed)
+        agent = _Agent(
+            url=self._url,
+            token=self._token,
+            hello=hello,
+            manifest=manifest,
+            metrics=metrics,
+            feed=feed,
+            executor=Executor(environment=environment, serializer=serializer, feed=feed, allowed=self._allow_execute),
+        )
         with environment.observe(metrics), environment.observe(feed):
             loop_lag = create_task(metrics.watch_loop_lag(), name=f"{AGENT_NAME}.loop_lag")
             task = create_task(agent.run(), name=AGENT_NAME)
@@ -346,10 +403,11 @@ class DashboardAgent(Bundle):
                 await _stop(loop_lag)
 
 
-async def _stop(task: Task[None]) -> None:
-    """Cancels the task and waits for its end."""
-    task.cancel()
-    await wait([task])
+async def _stop(*tasks: Task[None]) -> None:
+    """Cancels the tasks and waits for their ends."""
+    for task in tasks:
+        task.cancel()
+    await gather(*tasks, return_exceptions=True)
 
 
 def _delay(failures: int) -> float:
@@ -380,8 +438,11 @@ async def _send_all(websocket: ClientConnection, messages: Iterable[Mapping[str,
         await websocket.send(_encode(message))
 
 
-def _error(request_id: RequestId | None, code: int, message: str) -> ErrorResponse:
-    return ErrorResponse(jsonrpc="2.0", id=request_id, error={"code": code, "message": message})
+def _error(request_id: RequestId | None, code: int, message: str, data: object = None) -> ErrorResponse:
+    error = ErrorObject(code=code, message=message)
+    if data is not None:
+        error["data"] = data
+    return ErrorResponse(jsonrpc="2.0", id=request_id, error=error)
 
 
 def _encode(message: Mapping[str, object]) -> str:

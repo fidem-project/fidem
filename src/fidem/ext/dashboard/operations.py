@@ -2,7 +2,9 @@
 
 from asyncio import CancelledError
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from operator import attrgetter
 from time import perf_counter, time
@@ -17,6 +19,8 @@ __all__ = [
     "MAX_FINISHED_OPERATIONS",
     "MAX_STEPS",
     "OperationFeed",
+    "TrackedOperation",
+    "describe_error",
     "operation_kind",
 ]
 
@@ -28,6 +32,25 @@ MAX_STEPS: Final = 1000
 It keeps an operation with a loop of 10 000 effects from eating the memory."""
 MAX_ERROR_MESSAGE: Final = 1000
 """How many characters of the text of an error the feed keeps."""
+
+
+@dataclass(slots=True)
+class TrackedOperation:
+    """The first operation that starts inside `OperationFeed.track`, both fields are `None` until it starts."""
+
+    id: int | None = None
+    """The number of the operation in the feed."""
+    message_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Tracking:
+    feed: "OperationFeed"
+    """The feed that fills the operation: another feed of the same process sees the context too."""
+    operation: TrackedOperation
+
+
+_tracking: Final[ContextVar[_Tracking | None]] = ContextVar("fidem.dashboard.tracking", default=None)
 
 
 @dataclass(slots=True, kw_only=True)
@@ -171,6 +194,20 @@ class OperationFeed(OperationObserver):
         if step.parent is None:
             self._finish_operation(operation, error)
 
+    @contextmanager
+    def track(self) -> Generator[TrackedOperation]:
+        """Tells the number and the message id of the first operation that starts inside, to the caller of `handle`.
+
+        The environment notifies the observers in the task of the step, so the feed sees the context of the caller.
+        A task created inside copies the context, and the operation it starts later does not replace the first one.
+        """
+        operation = TrackedOperation()
+        token = _tracking.set(_Tracking(feed=self, operation=operation))
+        try:
+            yield operation
+        finally:
+            _tracking.reset(token)
+
     def operations(self) -> Iterator[protocol.Operations | None]:
         """The notifications of a subscription to the list, the iterator never ends.
 
@@ -237,6 +274,14 @@ class OperationFeed(OperationObserver):
         operation.steps.append(root)
         self._running[operation.id] = operation
         self._steps[step] = (operation, root)
+        self._track(operation)
+
+    def _track(self, operation: _OperationRecord) -> None:
+        tracking = _tracking.get()
+        if tracking is None or tracking.feed is not self or tracking.operation.id is not None:
+            return
+        tracking.operation.id = operation.id
+        tracking.operation.message_id = operation.message_id
 
     def _finish_operation(self, operation: _OperationRecord, error: BaseException | None) -> None:
         match error:
@@ -273,8 +318,11 @@ def _step_kind(kind: StepKind) -> protocol.StepKind:
 
 
 def _step_error(error: BaseException | None) -> protocol.StepError | None:
-    if error is None:
-        return None
+    return None if error is None else describe_error(error)
+
+
+def describe_error(error: BaseException) -> protocol.StepError:
+    """The type `module.qualname` and the text cut at 1000 characters, a broken `__str__` gives a placeholder."""
     return protocol.StepError(type=object_path(type(error)), message=_error_message(error))
 
 
