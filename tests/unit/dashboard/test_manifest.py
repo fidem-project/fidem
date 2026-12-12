@@ -24,6 +24,8 @@ from fidem import (
     effect_handler,
     event,
     event_handler,
+    guard,
+    guard_input,
     instance,
     middleware,
     query,
@@ -41,6 +43,7 @@ from fidem.ext.dashboard.protocol import (
 )
 from fidem.ext.pydantic import PydanticSerializer
 from tests.applications import make_fidem
+from tests.unit.dashboard.declarations import Opaque, unfixed
 
 
 def webapp_manifest(role: str) -> Manifest:
@@ -170,10 +173,6 @@ async def retry_effect(call: EffectCall, call_next: CallNext) -> object:
     return await call_next()
 
 
-class Opaque:
-    """Pydantic builds no schema of a plain class."""
-
-
 @query("find_opaque")
 @dataclass(frozen=True, slots=True)
 class FindOpaque(Query[Opaque]):
@@ -196,20 +195,31 @@ def count_any(query: CountAny) -> int:
     return 0
 
 
+@guard_input("api_key")
 @dataclass(frozen=True, slots=True)
-class GenericQuery[ResultT](Query[ResultT]):
-    pass
+class ApiKey:
+    raw: str
 
 
-@query("generic")
+@guard_input("connection")
+class Connection:
+    """A plain class, like an object of a web framework: pydantic builds no schema of it."""
+
+
+@guard
+def client(key: ApiKey, connection: Connection) -> str:
+    return key.raw
+
+
+@query("whoami")
 @dataclass(frozen=True, slots=True)
-class Unfixed(GenericQuery):  # pyright: ignore[reportMissingTypeArgument] - the result stays a type variable
+class WhoAmI(Query[str]):
     pass
 
 
 @query_handler
-def unfixed(query: Unfixed) -> int:
-    return 0
+def whoami(client: str, query: WhoAmI) -> str:
+    return client
 
 
 @effect("send_postcard")
@@ -433,7 +443,7 @@ class TestSchema:
     def test_writes_error_for_type_without_schema(self) -> None:
         find = entry(manifest(find_opaque)["queries"], "find_opaque")
 
-        assert find["result"] == "tests.unit.dashboard.test_manifest.Opaque"
+        assert find["result"] == "tests.unit.dashboard.declarations.Opaque"
         assert find["result_schema"] is None
         assert find["result_schema_error"] is not None
         assert find["result_schema_error"].startswith("PydanticSchemaGenerationError: ")
@@ -450,6 +460,19 @@ class TestSchema:
             None,
             "The result is the type variable ResultT",
         )
+
+    def test_writes_schema_of_input(self) -> None:
+        inputs = manifest(ApiKey, Connection, client, whoami)["inputs"]
+
+        assert entry(inputs, "api_key")["schema"] == PydanticSerializer().codec(ApiKey).json_schema()
+        assert entry(inputs, "api_key")["schema_error"] is None
+
+    def test_writes_error_for_input_without_schema(self) -> None:
+        connection = entry(manifest(ApiKey, Connection, client, whoami)["inputs"], "connection")
+
+        assert connection["schema"] is None
+        assert connection["schema_error"] is not None
+        assert connection["schema_error"].startswith("PydanticSchemaGenerationError: ")
 
 
 class TestEffect:

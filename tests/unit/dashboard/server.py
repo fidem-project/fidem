@@ -28,6 +28,8 @@ type HelloAnswer = Literal["result", "error", "none"]
 TOKEN = "secret"
 WAIT = 5
 """The longest wait for the agent in seconds."""
+METRICS_PERIOD = 0.01
+"""The period of the metrics and the changes of the subscriptions in the tests, in seconds."""
 
 
 async def next_item[ItemT](queue: Queue[ItemT]) -> ItemT:
@@ -41,6 +43,15 @@ async def next_matching[ItemT](queue: Queue[ItemT], matches: Callable[[ItemT], b
     while not matches(item := await next_item(queue)):
         pass
     return item
+
+
+def request(method: str, params: object, request_id: int = 30) -> str:
+    """A JSON-RPC request of the server to the agent."""
+    return dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+
+
+def is_final(operation: Operation) -> bool:
+    return operation["operation"]["status"] != "running"
 
 
 class FakeDashboard:
@@ -111,6 +122,10 @@ class FakeDashboard:
         [connection] = self._connections
         for message in messages:
             await connection.send(message)
+        return await self.reply()
+
+    async def reply(self) -> Any:
+        """The next reply of the agent, such as the answer to an execution that finished after other requests."""
         return await next_item(self._replies)
 
     def _check_token(self, connection: ServerConnection, request: HttpRequest) -> HttpResponse | None:

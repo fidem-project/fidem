@@ -12,7 +12,9 @@ Start PostgreSQL, apply the migrations and run both processes:
     uv run python -m examples.webapp.worker
 
 Another server is set with `DATABASE_URL`. Both processes connect to the dashboard when `DASHBOARD_URL` is set,
-with the token from `DASHBOARD_TOKEN`. Try the API in the browser at http://localhost:8000/docs or with curl:
+with the token from `DASHBOARD_TOKEN`. With `DASHBOARD_ALLOW_EXECUTE=1` the dashboard also runs commands and queries,
+and a query of a logged-in user takes the input `access_token` as `{"raw": "<token>"}`. Try the API in the browser
+at http://localhost:8000/docs or with curl:
 
     curl -X POST localhost:8000/users -H 'Content-Type: application/json' \\
         -d '{"email": "alice@example.com", "password": "alice-secret"}'

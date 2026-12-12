@@ -1,6 +1,7 @@
 from asyncio import Barrier, CancelledError, Event, create_task, gather, sleep
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, MutableSequence, Sequence
 from contextlib import ExitStack
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, override
 from uuid import uuid4
@@ -526,7 +527,36 @@ class TestErrors:
         assert calls == []
 
 
+CALLER: ContextVar[str | None] = ContextVar("caller", default=None)
+
+
+class ContextObserver(OperationObserver):
+    """Records the value of `CALLER` that each step sees."""
+
+    def __init__(self) -> None:
+        self.callers: list[str | None] = []
+
+    @override
+    def step_started(self, step: Step) -> None:
+        self.callers.append(CALLER.get())
+
+
 class TestObservers:
+    async def test_observer_sees_context_of_caller(self) -> None:
+        observer = ContextObserver()
+        environment = make_environment()
+
+        async with environment:
+            with environment.observe(observer):
+                token = CALLER.set("dashboard")
+                try:
+                    await environment.handle(TestCommand())
+                finally:
+                    CALLER.reset(token)
+
+        assert observer.callers
+        assert set(observer.callers) == {"dashboard"}
+
     async def test_calls_observers_in_order_of_connection_on_start_and_finish(self) -> None:
         calls: MutableSequence[Call] = []
         environment = make_environment()

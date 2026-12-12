@@ -14,7 +14,9 @@ from fidem.core import (
     AtomicCommandDef,
     AtomicEventHandlerDef,
     BoundFunction,
+    Codec,
     Command,
+    DependencyKey,
     DependencyModel,
     Effect,
     EffectDependencyLifetime,
@@ -50,6 +52,9 @@ __all__ = [
     "build_manifest",
     "manifest_hash",
     "object_path",
+    "result_codec",
+    "result_type",
+    "serializer_error",
 ]
 
 _UNION_ORIGINS: Final[Collection[object]] = (UnionType, Union)  # pyright: ignore[reportDeprecated] - `Optional[X]` has the origin `Union` before Python 3.14
@@ -81,7 +86,7 @@ def build_manifest(model: ApplicationModel, serializer: Serializer) -> Manifest:
             for middleware in builder.middlewares(operation, handler)
         ),
         guards=_by_name(_guard(guard) for guard in engine.guards),
-        inputs=_by_name(Input(name=key.name, type=_type_name(key.type), doc=_doc(key.type)) for key in engine.inputs),
+        inputs=_by_name(builder.input(key) for key in engine.inputs),
         effects=_by_name(_effect(effect, model.effect_middlewares) for effect in model.effects),
         effect_middlewares=_shared(
             middleware
@@ -137,6 +142,16 @@ class _ManifestBuilder:
             ),
         )
 
+    def input(self, key: DependencyKey) -> Input:
+        schema, schema_error = self._schema(key.type)
+        return Input(
+            name=key.name,
+            type=_type_name(key.type),
+            doc=_doc(key.type),
+            schema=schema,
+            schema_error=schema_error,
+        )
+
     def middlewares(self, operation: str, handler: HandlerModel[Any]) -> Sequence[Middleware]:
         own_defs = handler.definition.middleware_defs
         return _named(
@@ -166,24 +181,18 @@ class _ManifestBuilder:
         )
 
     def _result(self, message_type: type[Any]) -> protocol.ResultFields:
-        result_type = _result_type(message_type)
-        if isinstance(result_type, TypeVar):
-            schema = None
-            schema_error = f"The result is the type variable {result_type.__name__}"
-        else:
-            schema, schema_error = self._schema(result_type)
+        codec = result_codec(self._serializer, message_type)
         return protocol.ResultFields(
-            result=_type_name(result_type),
-            result_schema=schema,
-            result_schema_error=schema_error,
+            result=_type_name(result_type(message_type)),
+            result_schema=None if isinstance(codec, str) else codec.json_schema(),
+            result_schema_error=codec if isinstance(codec, str) else None,
         )
 
     def _schema(self, type_: object) -> tuple[JsonSchema | None, str | None]:
         try:
             return self._serializer.codec(type_).json_schema(), None
         except UnsupportedTypeError as error:
-            cause = error.__cause__ or error
-            return None, f"{type(cause).__name__}: {cause}"
+            return None, serializer_error(error)
 
     def _events(self, event_types: Iterable[type[Event]]) -> Sequence[str]:
         return sorted(self._event_names[event_type] for event_type in event_types)
@@ -274,13 +283,30 @@ def _function(function: BoundFunction) -> Function:
     )
 
 
-def _result_type(message_type: type[Any]) -> object:
+def result_codec(serializer: Serializer, message_type: type[Any]) -> Codec[Any] | str:
+    """The codec of the result of the command or the query, or why the serializer has none."""
+    result = result_type(message_type)
+    if isinstance(result, TypeVar):
+        return f"The result is the type variable {result.__name__}"
+    try:
+        return serializer.codec(result)
+    except UnsupportedTypeError as error:
+        return serializer_error(error)
+
+
+def serializer_error(error: Exception) -> str:
+    """The error of the serializer itself rather than the wrapper of fidem: the type and the text."""
+    cause = error.__cause__ or error
+    return f"{type(cause).__name__}: {cause}"
+
+
+def result_type(message_type: type[Any]) -> object:
     """The argument of `Command` or `Query` in the bases, `Any` when a base has none, as for a bare generic."""
     for cls in message_type.__mro__:
         for base in get_original_bases(cls):
             if get_origin(base) in {Command, Query}:
-                [result_type] = get_args(base)
-                return result_type
+                [argument] = get_args(base)
+                return argument
     return Any
 
 
